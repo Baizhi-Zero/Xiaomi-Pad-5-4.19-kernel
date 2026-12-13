@@ -1,4 +1,4 @@
-##Xiaomi-Pad-5-4.19-kernel
+Xiaomi-Pad-5-4.19-kernel
 
 Xiaomi-Pad-5-4.19-kernel is an Android kernel porting and development project for the Xiaomi Pad 5 (codenamed nabu).
 
