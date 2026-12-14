@@ -10,6 +10,8 @@ The project remains under active development.
 
 Developer: Baizhi-Zero, Gemini
 
+Code Audit: Baizhi-Zero, ChatGPT
+
 License
 
 GPL-2.0-only
