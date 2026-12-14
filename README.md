@@ -12,6 +12,8 @@ Developer: Baizhi-Zero, Gemini
 
 Code Audit: Baizhi-Zero, ChatGPT
 
+Assistant: °⊥⋊ɹ∀°
+
 License
 
 GPL-2.0-only
