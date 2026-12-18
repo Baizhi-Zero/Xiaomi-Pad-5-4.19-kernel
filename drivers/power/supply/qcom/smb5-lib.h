@@ -1,8 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
-/*
- * Copyright (c) 2018-2021 The Linux Foundation. All rights reserved.
- */
-
 #ifndef __SMB5_CHARGER_H
 #define __SMB5_CHARGER_H
 #include <linux/alarmtimer.h>
@@ -146,7 +141,7 @@ enum {
 };
 
 enum smb_irq_index {
-	/* CHGR */
+
 	CHGR_ERROR_IRQ = 0,
 	CHG_STATE_CHANGE_IRQ,
 	STEP_CHG_STATE_CHANGE_IRQ,
@@ -155,7 +150,7 @@ enum smb_irq_index {
 	FG_FVCAL_QUALIFIED_IRQ,
 	VPH_ALARM_IRQ,
 	VPH_DROP_PRECHG_IRQ,
-	/* DCDC */
+
 	OTG_FAIL_IRQ,
 	OTG_OC_DISABLE_SW_IRQ,
 	OTG_OC_HICCUP_IRQ,
@@ -164,7 +159,7 @@ enum smb_irq_index {
 	INPUT_CURRENT_LIMITING_IRQ,
 	CONCURRENT_MODE_DISABLE_IRQ,
 	SWITCHER_POWER_OK_IRQ,
-	/* BATIF */
+
 	BAT_TEMP_IRQ,
 	ALL_CHNL_CONV_DONE_IRQ,
 	BAT_OV_IRQ,
@@ -173,7 +168,7 @@ enum smb_irq_index {
 	BAT_TERMINAL_MISSING_IRQ,
 	BUCK_OC_IRQ,
 	VPH_OV_IRQ,
-	/* USB */
+
 	USBIN_COLLAPSE_IRQ,
 	USBIN_VASHDN_IRQ,
 	USBIN_UV_IRQ,
@@ -182,7 +177,7 @@ enum smb_irq_index {
 	USBIN_REVI_CHANGE_IRQ,
 	USBIN_SRC_CHANGE_IRQ,
 	USBIN_ICL_CHANGE_IRQ,
-	/* DC */
+
 	DCIN_VASHDN_IRQ,
 	DCIN_UV_IRQ,
 	DCIN_OV_IRQ,
@@ -190,7 +185,7 @@ enum smb_irq_index {
 	DCIN_REVI_IRQ,
 	DCIN_PON_IRQ,
 	DCIN_EN_IRQ,
-	/* TYPEC */
+
 	TYPEC_OR_RID_DETECTION_CHANGE_IRQ,
 	TYPEC_VPD_DETECT_IRQ,
 	TYPEC_CC_STATE_CHANGE_IRQ,
@@ -199,7 +194,7 @@ enum smb_irq_index {
 	TYPEC_ATTACH_DETACH_IRQ,
 	TYPEC_LEGACY_CABLE_DETECT_IRQ,
 	TYPEC_TRY_SNK_SRC_DETECT_IRQ,
-	/* MISC */
+
 	WDOG_SNARL_IRQ,
 	WDOG_BARK_IRQ,
 	AICL_FAIL_IRQ,
@@ -208,7 +203,7 @@ enum smb_irq_index {
 	IMP_TRIGGER_IRQ,
 	TEMP_CHANGE_IRQ,
 	TEMP_CHANGE_SMB_IRQ,
-	/* FLASH */
+
 	VREG_OK_IRQ,
 	ILIM_S2_IRQ,
 	ILIM_S1_IRQ,
@@ -218,7 +213,7 @@ enum smb_irq_index {
 	TORCH_REQ_IRQ,
 	FLASH_EN_IRQ,
 	SDAM_STS_IRQ,
-	/* END */
+
 	SMB_IRQ_MAX,
 };
 
@@ -268,15 +263,14 @@ enum lpd_reason {
 	LPD_FLOATING_CABLE,
 };
 
-/* Following states are applicable only for floating cable during LPD */
 enum lpd_stage {
-	/* initial stage */
+
 	LPD_STAGE_NONE,
-	/* started and ongoing */
+
 	LPD_STAGE_FLOAT,
-	/* cancel if started,  or don't start */
+
 	LPD_STAGE_FLOAT_CANCEL,
-	/* confirmed and mitigation measures taken for 60 s */
+
 	LPD_STAGE_COMMIT,
 };
 
@@ -290,15 +284,14 @@ enum thermal_status_levels {
 };
 
 enum icl_override_mode {
-	/* APSD/Type-C/QC auto */
+
 	HW_AUTO_MODE,
-	/* 100/150/500/900mA */
+
 	SW_OVERRIDE_USB51_MODE,
-	/* ICL other than USB51 */
+
 	SW_OVERRIDE_HC_MODE,
 };
 
-/* EXTCON_USB and EXTCON_USB_HOST are mutually exclusive */
 static const u32 smblib_extcon_exclusive[] = {0x3, 0};
 
 struct smb_regulator {
@@ -389,7 +382,6 @@ struct smb_charger {
 	u32			sdam_base;
 	bool			pd_not_supported;
 
-	/* locks */
 	struct mutex		smb_lock;
 	struct mutex		ps_change_lock;
 	struct mutex		irq_status_lock;
@@ -399,7 +391,6 @@ struct smb_charger {
 	struct mutex		dpdm_lock;
 	struct mutex		typec_lock;
 
-	/* power supplies */
 	struct power_supply		*batt_psy;
 	struct power_supply		*usb_psy;
 	struct power_supply		*dc_psy;
@@ -407,31 +398,39 @@ struct smb_charger {
 	struct power_supply		*usb_main_psy;
 	struct power_supply		*usb_port_psy;
 	struct power_supply		*wls_psy;
+	struct power_supply		*wireless_psy;
+	struct power_supply		*wls_chip_psy;
 	struct power_supply		*cp_psy;
+	int				pd_verifed;
+	int				apdo_max;
+	int				remove_comp;
+	int				night_charging;
+	int				reverse_chg_state;
+	int				reverse_gpio_state;
+	int				wls_power_good_en;
+	int				wls_cp_en;
+	int64_t				tx_bt_mac;
+	int64_t				pen_bt_mac;
+	int64_t				rpp;
+	int64_t				cep;
 	enum power_supply_type		real_charger_type;
 
-	/* notifiers */
 	struct notifier_block	nb;
 
-	/* parallel charging */
 	struct parallel_params	pl;
 
-	/* CC Mode */
 	int	adapter_cc_mode;
 	int	thermal_overheat;
 
-	/* regulators */
 	struct smb_regulator	*vbus_vreg;
 	struct smb_regulator	*vconn_vreg;
 	struct regulator	*dpdm_reg;
 
-	/* typec */
 	struct typec_port	*typec_port;
 	struct typec_capability	typec_caps;
 	struct typec_partner	*typec_partner;
 	struct typec_partner_desc typec_partner_desc;
 
-	/* votables */
 	struct votable		*dc_suspend_votable;
 	struct votable		*fcc_votable;
 	struct votable		*fcc_main_votable;
@@ -450,7 +449,6 @@ struct smb_charger {
 	struct votable		*temp_change_irq_disable_votable;
 	struct votable		*qnovo_disable_votable;
 
-	/* work */
 	struct work_struct	bms_update_work;
 	struct work_struct	pl_update_work;
 	struct work_struct	jeita_update_work;
@@ -480,14 +478,13 @@ struct smb_charger {
 	struct timer_list	apsd_timer;
 
 	struct charger_param	chg_param;
-	/* secondary charger config */
+
 	bool			sec_pl_present;
 	bool			sec_cp_present;
 	int			sec_chg_selected;
 	int			cp_reason;
 	int			cp_topo;
 
-	/* pd */
 	int			voltage_min_uv;
 	int			voltage_max_uv;
 	int			pd_active;
@@ -500,7 +497,6 @@ struct smb_charger {
 	bool			typec_irq_en;
 	bool			typec_role_swap_failed;
 
-	/* cached status */
 	bool			system_suspend_supported;
 	int			boost_threshold_ua;
 	int			system_temp_level;
@@ -585,17 +581,14 @@ struct smb_charger {
 	bool			apsd_ext_timeout;
 	bool			qc3p5_detected;
 
-	/* workaround flag */
 	u32			wa_flags;
 	int			boost_current_ua;
 	int                     qc2_max_pulses;
 	enum qc2_non_comp_voltage qc2_unsupported_voltage;
 	bool			dbc_usbov;
 
-	/* extcon for VBUS / ID notification to USB for uUSB */
 	struct extcon_dev	*extcon;
 
-	/* battery profile */
 	int			batt_profile_fcc_ua;
 	int			batt_profile_fv_uv;
 
@@ -605,7 +598,6 @@ struct smb_charger {
 	int			die_health;
 	int			connector_health;
 
-	/* flash */
 	u32			flash_derating_soc;
 	u32			flash_disable_soc;
 	u32			headroom_mode;
@@ -613,7 +605,6 @@ struct smb_charger {
 	bool			flash_active;
 	u32			irq_status;
 
-	/* wireless */
 	int			dcin_uv_count;
 	ktime_t			dcin_uv_last_time;
 	int			last_wls_vout;
@@ -841,4 +832,4 @@ int smblib_get_qc3_main_icl_offset(struct smb_charger *chg, int *offset_ua);
 
 int smblib_init(struct smb_charger *chg);
 int smblib_deinit(struct smb_charger *chg);
-#endif /* __SMB5_CHARGER_H */
+#endif

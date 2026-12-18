@@ -867,6 +867,10 @@ static enum power_supply_property smb5_usb_props[] = {
 	POWER_SUPPLY_PROP_TYPEC_CC_ORIENTATION,
 	POWER_SUPPLY_PROP_LOW_POWER,
 	POWER_SUPPLY_PROP_PD_ACTIVE,
+	POWER_SUPPLY_PROP_PD_AUTHENTICATION,
+	POWER_SUPPLY_PROP_FASTCHARGE_MODE,
+	POWER_SUPPLY_PROP_PD_REMOVE_COMPENSATION,
+	POWER_SUPPLY_PROP_QUICK_CHARGE_TYPE,
 	POWER_SUPPLY_PROP_INPUT_CURRENT_SETTLED,
 	POWER_SUPPLY_PROP_INPUT_CURRENT_NOW,
 	POWER_SUPPLY_PROP_BOOST_CURRENT,
@@ -893,6 +897,7 @@ static enum power_supply_property smb5_usb_props[] = {
 	POWER_SUPPLY_PROP_SKIN_HEALTH,
 	POWER_SUPPLY_PROP_APSD_RERUN,
 	POWER_SUPPLY_PROP_APSD_TIMEOUT,
+	POWER_SUPPLY_PROP_APDO_MAX,
 	POWER_SUPPLY_PROP_CHARGER_STATUS,
 	POWER_SUPPLY_PROP_INPUT_VOLTAGE_SETTLED,
 };
@@ -1045,6 +1050,37 @@ static int smb5_usb_get_prop(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_APSD_TIMEOUT:
 		val->intval = chg->apsd_ext_timeout;
 		break;
+	case POWER_SUPPLY_PROP_PD_AUTHENTICATION:
+		val->intval = chg->pd_verifed;
+		break;
+	case POWER_SUPPLY_PROP_APDO_MAX:
+		val->intval = chg->apdo_max;
+		break;
+	case POWER_SUPPLY_PROP_PD_REMOVE_COMPENSATION:
+		val->intval = chg->remove_comp;
+		break;
+	case POWER_SUPPLY_PROP_FASTCHARGE_MODE: {
+		union power_supply_propval pval = {0, };
+
+		if (!chg->bms_psy)
+			chg->bms_psy = power_supply_get_by_name("bms");
+		if (chg->bms_psy && !power_supply_get_property(chg->bms_psy,
+				POWER_SUPPLY_PROP_FASTCHARGE_MODE, &pval))
+			val->intval = pval.intval;
+		else
+			val->intval = 0;
+		break;
+	}
+	case POWER_SUPPLY_PROP_QUICK_CHARGE_TYPE:
+		if (chg->pd_active == POWER_SUPPLY_PD_PPS_ACTIVE)
+			val->intval = 3;
+		else if (chg->pd_active == POWER_SUPPLY_PD_ACTIVE ||
+			 chg->real_charger_type == POWER_SUPPLY_TYPE_USB_HVDCP ||
+			 chg->real_charger_type == POWER_SUPPLY_TYPE_USB_HVDCP_3)
+			val->intval = 1;
+		else
+			val->intval = 0;
+		break;
 	case POWER_SUPPLY_PROP_CHARGER_STATUS:
 		val->intval = 0;
 		if (chg->sdam_base) {
@@ -1157,6 +1193,26 @@ static int smb5_usb_set_prop(struct power_supply *psy,
 		chg->apsd_ext_timeout = false;
 		smblib_rerun_apsd(chg);
 		break;
+	case POWER_SUPPLY_PROP_PD_AUTHENTICATION:
+		chg->pd_verifed = val->intval;
+
+	case POWER_SUPPLY_PROP_FASTCHARGE_MODE: {
+		union power_supply_propval pval = { .intval = !!val->intval };
+
+		if (!chg->bms_psy)
+			chg->bms_psy = power_supply_get_by_name("bms");
+		if (chg->bms_psy)
+			power_supply_set_property(chg->bms_psy,
+				POWER_SUPPLY_PROP_FASTCHARGE_MODE, &pval);
+		power_supply_changed(chg->usb_psy);
+		break;
+	}
+	case POWER_SUPPLY_PROP_PD_REMOVE_COMPENSATION:
+		chg->remove_comp = val->intval;
+		break;
+	case POWER_SUPPLY_PROP_APDO_MAX:
+		chg->apdo_max = val->intval;
+		break;
 	default:
 		pr_err("set prop %d is not supported\n", psp);
 		rc = -EINVAL;
@@ -1176,6 +1232,10 @@ static int smb5_usb_prop_is_writeable(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_VOLTAGE_MAX_LIMIT:
 	case POWER_SUPPLY_PROP_ADAPTER_CC_MODE:
 	case POWER_SUPPLY_PROP_APSD_RERUN:
+	case POWER_SUPPLY_PROP_PD_AUTHENTICATION:
+	case POWER_SUPPLY_PROP_FASTCHARGE_MODE:
+	case POWER_SUPPLY_PROP_PD_REMOVE_COMPENSATION:
+	case POWER_SUPPLY_PROP_APDO_MAX:
 		return 1;
 	default:
 		break;
@@ -1688,6 +1748,242 @@ static int smb5_init_dc_psy(struct smb5 *chip)
 	return 0;
 }
 
+int pen_charge_state_notifier_call_chain(unsigned long val, void *v);
+
+static struct power_supply *smb5_get_wls_chip_psy(struct smb_charger *chg)
+{
+	if (!chg->wls_chip_psy) {
+		chg->wls_chip_psy = power_supply_get_by_name("idt");
+		if (!chg->wls_chip_psy)
+			chg->wls_chip_psy = power_supply_get_by_name("rx1619");
+	}
+	return chg->wls_chip_psy;
+}
+
+static enum power_supply_property smb5_wireless_props[] = {
+	POWER_SUPPLY_PROP_WIRELESS_VERSION,
+	POWER_SUPPLY_PROP_SIGNAL_STRENGTH,
+	POWER_SUPPLY_PROP_WIRELESS_WAKELOCK,
+	POWER_SUPPLY_PROP_INPUT_VOLTAGE_REGULATION,
+	POWER_SUPPLY_PROP_INPUT_VOLTAGE_VRECT,
+	POWER_SUPPLY_PROP_RX_IOUT,
+	POWER_SUPPLY_PROP_WIRELESS_CP_EN,
+	POWER_SUPPLY_PROP_WIRELESS_POWER_GOOD_EN,
+	POWER_SUPPLY_PROP_SW_DISABLE_DC_EN,
+	POWER_SUPPLY_PROP_TX_ADAPTER,
+	POWER_SUPPLY_PROP_TX_MAC,
+	POWER_SUPPLY_PROP_PEN_MAC,
+	POWER_SUPPLY_PROP_REVERSE_PEN_SOC,
+	POWER_SUPPLY_PROP_BT_STATE,
+	POWER_SUPPLY_PROP_RX_CR,
+	POWER_SUPPLY_PROP_RX_CEP,
+	POWER_SUPPLY_PROP_DC_RESET,
+	POWER_SUPPLY_PROP_DIV_2_MODE,
+	POWER_SUPPLY_PROP_REVERSE_CHG_MODE,
+	POWER_SUPPLY_PROP_REVERSE_PEN_CHG_STATE,
+	POWER_SUPPLY_PROP_REVERSE_GPIO_STATE,
+	POWER_SUPPLY_PROP_AICL_ENABLE,
+	POWER_SUPPLY_PROP_OTG_STATE,
+	POWER_SUPPLY_PROP_WIRELESS_FW_VERSION,
+	POWER_SUPPLY_PROP_CHIP_OK,
+};
+
+static int smb5_wireless_set_prop(struct power_supply *psy,
+		enum power_supply_property psp,
+		const union power_supply_propval *val)
+{
+	struct smb5 *chip = power_supply_get_drvdata(psy);
+	struct smb_charger *chg = &chip->chg;
+	struct power_supply *wls_chip;
+	int rc = 0;
+
+	switch (psp) {
+	case POWER_SUPPLY_PROP_WIRELESS_VERSION:
+	case POWER_SUPPLY_PROP_WIRELESS_WAKELOCK:
+	case POWER_SUPPLY_PROP_DC_RESET:
+	case POWER_SUPPLY_PROP_BT_STATE:
+	case POWER_SUPPLY_PROP_DIV_2_MODE:
+		break;
+	case POWER_SUPPLY_PROP_WIRELESS_CP_EN:
+		chg->wls_cp_en = val->intval;
+		break;
+	case POWER_SUPPLY_PROP_WIRELESS_POWER_GOOD_EN:
+		chg->wls_power_good_en = val->intval;
+		break;
+	case POWER_SUPPLY_PROP_SW_DISABLE_DC_EN:
+		if (chg->dc_suspend_votable)
+			vote(chg->dc_suspend_votable, USER_VOTER,
+			     !!val->intval, 0);
+		break;
+	case POWER_SUPPLY_PROP_TX_MAC:
+		chg->tx_bt_mac = val->int64val;
+		break;
+	case POWER_SUPPLY_PROP_PEN_MAC:
+		chg->pen_bt_mac = val->int64val;
+		break;
+	case POWER_SUPPLY_PROP_RX_CR:
+		chg->rpp = val->int64val;
+		break;
+	case POWER_SUPPLY_PROP_RX_CEP:
+		chg->cep = val->int64val;
+		break;
+	case POWER_SUPPLY_PROP_REVERSE_PEN_CHG_STATE:
+		chg->reverse_chg_state = val->intval;
+		pen_charge_state_notifier_call_chain(
+			chg->reverse_chg_state == 4, NULL);
+		break;
+	case POWER_SUPPLY_PROP_REVERSE_GPIO_STATE:
+		chg->reverse_gpio_state = val->intval;
+		break;
+	case POWER_SUPPLY_PROP_AICL_ENABLE:
+		rc = smblib_masked_write(chg, USBIN_AICL_OPTIONS_CFG_REG,
+			USBIN_AICL_EN_BIT,
+			val->intval ? USBIN_AICL_EN_BIT : 0);
+		break;
+	case POWER_SUPPLY_PROP_INPUT_VOLTAGE_REGULATION:
+	case POWER_SUPPLY_PROP_REVERSE_CHG_MODE:
+	case POWER_SUPPLY_PROP_OTG_STATE:
+		wls_chip = smb5_get_wls_chip_psy(chg);
+		if (!wls_chip)
+			return -ENODEV;
+		rc = power_supply_set_property(wls_chip, psp, val);
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	return rc;
+}
+
+static int smb5_wireless_get_prop(struct power_supply *psy,
+		enum power_supply_property psp,
+		union power_supply_propval *val)
+{
+	struct smb5 *chip = power_supply_get_drvdata(psy);
+	struct smb_charger *chg = &chip->chg;
+	struct power_supply *wls_chip;
+	int rc = 0;
+
+	val->intval = 0;
+
+	switch (psp) {
+	case POWER_SUPPLY_PROP_WIRELESS_VERSION:
+	case POWER_SUPPLY_PROP_WIRELESS_FW_VERSION:
+	case POWER_SUPPLY_PROP_SIGNAL_STRENGTH:
+	case POWER_SUPPLY_PROP_INPUT_VOLTAGE_REGULATION:
+	case POWER_SUPPLY_PROP_INPUT_VOLTAGE_VRECT:
+	case POWER_SUPPLY_PROP_RX_IOUT:
+	case POWER_SUPPLY_PROP_TX_ADAPTER:
+	case POWER_SUPPLY_PROP_REVERSE_PEN_SOC:
+	case POWER_SUPPLY_PROP_REVERSE_CHG_MODE:
+	case POWER_SUPPLY_PROP_CHIP_OK:
+		wls_chip = smb5_get_wls_chip_psy(chg);
+		if (wls_chip)
+			rc = power_supply_get_property(wls_chip, psp, val);
+		else
+			val->intval = 0;
+		break;
+	case POWER_SUPPLY_PROP_WIRELESS_WAKELOCK:
+		val->intval = 1;
+		break;
+	case POWER_SUPPLY_PROP_WIRELESS_CP_EN:
+		val->intval = chg->wls_cp_en;
+		break;
+	case POWER_SUPPLY_PROP_WIRELESS_POWER_GOOD_EN:
+		val->intval = chg->wls_power_good_en;
+		break;
+	case POWER_SUPPLY_PROP_TX_MAC:
+		val->int64val = chg->tx_bt_mac;
+		break;
+	case POWER_SUPPLY_PROP_PEN_MAC:
+		val->int64val = chg->pen_bt_mac;
+		break;
+	case POWER_SUPPLY_PROP_RX_CR:
+		val->int64val = chg->rpp;
+		break;
+	case POWER_SUPPLY_PROP_RX_CEP:
+		val->int64val = chg->cep;
+		break;
+	case POWER_SUPPLY_PROP_REVERSE_PEN_CHG_STATE:
+		val->intval = chg->reverse_chg_state;
+		break;
+	case POWER_SUPPLY_PROP_REVERSE_GPIO_STATE:
+		val->intval = chg->reverse_gpio_state;
+		break;
+	case POWER_SUPPLY_PROP_BT_STATE:
+	case POWER_SUPPLY_PROP_SW_DISABLE_DC_EN:
+	case POWER_SUPPLY_PROP_DC_RESET:
+	case POWER_SUPPLY_PROP_DIV_2_MODE:
+	case POWER_SUPPLY_PROP_AICL_ENABLE:
+	case POWER_SUPPLY_PROP_OTG_STATE:
+		val->intval = 0;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	if (rc < 0)
+		return -ENODATA;
+	return 0;
+}
+
+static int smb5_wireless_prop_is_writeable(struct power_supply *psy,
+		enum power_supply_property psp)
+{
+	switch (psp) {
+	case POWER_SUPPLY_PROP_WIRELESS_VERSION:
+	case POWER_SUPPLY_PROP_WIRELESS_WAKELOCK:
+	case POWER_SUPPLY_PROP_INPUT_VOLTAGE_REGULATION:
+	case POWER_SUPPLY_PROP_WIRELESS_CP_EN:
+	case POWER_SUPPLY_PROP_WIRELESS_POWER_GOOD_EN:
+	case POWER_SUPPLY_PROP_SW_DISABLE_DC_EN:
+	case POWER_SUPPLY_PROP_RX_CR:
+	case POWER_SUPPLY_PROP_RX_CEP:
+	case POWER_SUPPLY_PROP_TX_MAC:
+	case POWER_SUPPLY_PROP_PEN_MAC:
+	case POWER_SUPPLY_PROP_BT_STATE:
+	case POWER_SUPPLY_PROP_DIV_2_MODE:
+	case POWER_SUPPLY_PROP_REVERSE_CHG_MODE:
+	case POWER_SUPPLY_PROP_REVERSE_PEN_CHG_STATE:
+	case POWER_SUPPLY_PROP_REVERSE_GPIO_STATE:
+	case POWER_SUPPLY_PROP_OTG_STATE:
+	case POWER_SUPPLY_PROP_AICL_ENABLE:
+		return 1;
+	default:
+		break;
+	}
+
+	return 0;
+}
+
+static const struct power_supply_desc wireless_psy_desc = {
+	.name = "wireless",
+	.type = POWER_SUPPLY_TYPE_WIRELESS,
+	.properties = smb5_wireless_props,
+	.num_properties = ARRAY_SIZE(smb5_wireless_props),
+	.get_property = smb5_wireless_get_prop,
+	.set_property = smb5_wireless_set_prop,
+	.property_is_writeable = smb5_wireless_prop_is_writeable,
+};
+
+static int smb5_init_wireless_psy(struct smb5 *chip)
+{
+	struct power_supply_config wireless_cfg = {};
+	struct smb_charger *chg = &chip->chg;
+
+	wireless_cfg.drv_data = chip;
+	wireless_cfg.of_node = chg->dev->of_node;
+	chg->wireless_psy = devm_power_supply_register(chg->dev,
+						  &wireless_psy_desc,
+						  &wireless_cfg);
+	if (IS_ERR(chg->wireless_psy)) {
+		pr_err("Couldn't register wireless power supply\n");
+		return PTR_ERR(chg->wireless_psy);
+	}
+
+	return 0;
+}
+
 static enum power_supply_property smb5_batt_props[] = {
 	POWER_SUPPLY_PROP_INPUT_SUSPEND,
 	POWER_SUPPLY_PROP_STATUS,
@@ -1726,6 +2022,7 @@ static enum power_supply_property smb5_batt_props[] = {
 	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
 	POWER_SUPPLY_PROP_TIME_TO_FULL_NOW,
 	POWER_SUPPLY_PROP_FCC_STEPPER_ENABLE,
+	POWER_SUPPLY_PROP_NIGHT_CHARGING,
 };
 
 #define DEBUG_ACCESSORY_TEMP_DECIDEGC	250
@@ -1878,6 +2175,9 @@ static int smb5_batt_get_prop(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_FCC_STEPPER_ENABLE:
 		val->intval = chg->fcc_stepper_enable;
 		break;
+	case POWER_SUPPLY_PROP_NIGHT_CHARGING:
+		val->intval = chg->night_charging;
+		break;
 	case POWER_SUPPLY_PROP_SCOPE:
 		return -EINVAL;
 	default:
@@ -1987,6 +2287,9 @@ static int smb5_batt_set_prop(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_FCC_STEPPER_ENABLE:
 		chg->fcc_stepper_enable = val->intval;
 		break;
+	case POWER_SUPPLY_PROP_NIGHT_CHARGING:
+		chg->night_charging = !!val->intval;
+		break;
 	default:
 		rc = -EINVAL;
 	}
@@ -2008,6 +2311,7 @@ static int smb5_batt_prop_is_writeable(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMITED:
 	case POWER_SUPPLY_PROP_STEP_CHARGING_ENABLED:
 	case POWER_SUPPLY_PROP_DIE_HEALTH:
+	case POWER_SUPPLY_PROP_NIGHT_CHARGING:
 		return 1;
 	default:
 		break;
@@ -3588,6 +3892,11 @@ static int smb5_probe(struct platform_device *pdev)
 		rc = smb5_init_dc_psy(chip);
 		if (rc < 0) {
 			pr_err("Couldn't initialize dc psy rc=%d\n", rc);
+			goto cleanup;
+		}
+		rc = smb5_init_wireless_psy(chip);
+		if (rc < 0) {
+			pr_err("Couldn't initialize wireless psy rc=%d\n", rc);
 			goto cleanup;
 		}
 		break;

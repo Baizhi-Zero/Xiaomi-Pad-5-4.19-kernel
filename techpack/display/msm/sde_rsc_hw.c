@@ -1,8 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
-/*
- * Copyright (c) 2016-2019, The Linux Foundation. All rights reserved.
- */
-
 #define pr_fmt(fmt)	"[sde_rsc_hw:%s:%d]: " fmt, __func__, __LINE__
 
 #include <linux/kernel.h>
@@ -92,7 +87,6 @@ static int rsc_hw_seq_memory_init_v2(struct sde_rsc_priv *rsc)
 
 	pr_debug("rsc sequencer memory init v2\n");
 
-	/* Mode - 0 sequence */
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x0,
 						0xe0bb9ebe, rsc->debug_mode);
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x4,
@@ -100,7 +94,6 @@ static int rsc_hw_seq_memory_init_v2(struct sde_rsc_priv *rsc)
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x8,
 						0x2020209b, rsc->debug_mode);
 
-	/* Mode - 1 sequence */
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0xc,
 						0x38bb9ebe, rsc->debug_mode);
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x10,
@@ -108,7 +101,6 @@ static int rsc_hw_seq_memory_init_v2(struct sde_rsc_priv *rsc)
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x14,
 						0x20209b9e, rsc->debug_mode);
 
-	/* Mode - 2 sequence */
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x18,
 						0xb9bae5a0, rsc->debug_mode);
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x1c,
@@ -124,7 +116,6 @@ static int rsc_hw_seq_memory_init_v2(struct sde_rsc_priv *rsc)
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x30,
 						0xbc20209b, rsc->debug_mode);
 
-	/* tcs sleep & wake sequence */
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x34,
 						0xe601a6fc, rsc->debug_mode);
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x38,
@@ -134,13 +125,11 @@ static int rsc_hw_seq_memory_init_v2(struct sde_rsc_priv *rsc)
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x40,
 						0x0000209c, rsc->debug_mode);
 
-	/* branch address */
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_CFG_BR_ADDR_0_DRV0,
 						0x33, rsc->debug_mode);
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_CFG_BR_ADDR_1_DRV0,
 						0x3b, rsc->debug_mode);
 
-	/* start address */
 	dss_reg_w(&rsc->drv_io, SDE_RSC_SOLVER_OVERRIDE_CTRL_DRV0,
 					mode_0_start_addr,
 					rsc->debug_mode);
@@ -166,7 +155,6 @@ static int rsc_hw_seq_memory_init(struct sde_rsc_priv *rsc)
 
 	pr_debug("rsc sequencer memory init\n");
 
-	/* Mode - 0 sequence */
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x0,
 						0xe0a88bab, rsc->debug_mode);
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x4,
@@ -174,13 +162,11 @@ static int rsc_hw_seq_memory_init(struct sde_rsc_priv *rsc)
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x8,
 						0x8bab2088, rsc->debug_mode);
 
-	/* Mode - 1 sequence */
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0xc,
 						0x39e038a8, rsc->debug_mode);
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x10,
 						0x888babec, rsc->debug_mode);
 
-	/* Mode - 2 sequence */
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x14,
 						0xaaa8a020, rsc->debug_mode);
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x18,
@@ -194,7 +180,6 @@ static int rsc_hw_seq_memory_init(struct sde_rsc_priv *rsc)
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x28,
 						0xe9a92088, rsc->debug_mode);
 
-	/* tcs sleep & wake sequence */
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x2c,
 						0x89e686a6, rsc->debug_mode);
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x30,
@@ -202,13 +187,11 @@ static int rsc_hw_seq_memory_init(struct sde_rsc_priv *rsc)
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_MEM_0_DRV0 + 0x34,
 						0x2089e787, rsc->debug_mode);
 
-	/* branch address */
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_CFG_BR_ADDR_0_DRV0,
 						0x2a, rsc->debug_mode);
 	dss_reg_w(&rsc->drv_io, SDE_RSCC_SEQ_CFG_BR_ADDR_1_DRV0,
 						0x31, rsc->debug_mode);
 
-	/* start address */
 	dss_reg_w(&rsc->drv_io, SDE_RSC_SOLVER_OVERRIDE_CTRL_DRV0,
 					mode_0_start_addr,
 					rsc->debug_mode);
@@ -328,7 +311,6 @@ static int rsc_hw_timer_update(struct sde_rsc_priv *rsc)
 	dss_reg_w(&rsc->wrapper_io, SDE_RSCC_WRAPPER_RSCC_MODE_THRESHOLD,
 		rsc->timer_config.rsc_mode_threshold_time_ns, rsc->debug_mode);
 
-	/* make sure that hw timers are updated */
 	wmb();
 
 	return 0;
@@ -342,10 +324,6 @@ int sde_rsc_mode2_exit(struct sde_rsc_priv *rsc, enum sde_rsc_state state)
 
 	rsc_event_trigger(rsc, SDE_RSC_EVENT_PRE_CORE_RESTORE);
 
-	/**
-	 * force busy and idle during clk & video mode state because it
-	 * is trying to entry in mode-2 without turning on the vysnc.
-	 */
 	if ((state == SDE_RSC_VID_STATE) || (state == SDE_RSC_CLK_STATE)) {
 		reg = dss_reg_r(&rsc->wrapper_io,
 			SDE_RSCC_WRAPPER_OVERRIDE_CTRL, rsc->debug_mode);
@@ -354,7 +332,6 @@ int sde_rsc_mode2_exit(struct sde_rsc_priv *rsc, enum sde_rsc_state state)
 							reg, rsc->debug_mode);
 	}
 
-	// needs review with HPG sequence
 	dss_reg_w(&rsc->wrapper_io, SDE_RSCC_F1_QTMR_V1_CNTP_CVAL_LO,
 					0x0, rsc->debug_mode);
 	dss_reg_w(&rsc->wrapper_io, SDE_RSCC_F1_QTMR_V1_CNTP_CVAL_HI,
@@ -374,10 +351,8 @@ int sde_rsc_mode2_exit(struct sde_rsc_priv *rsc, enum sde_rsc_state state)
 							reg, rsc->debug_mode);
 	}
 
-	/* make sure that mode-2 exit before wait*/
 	wmb();
 
-	/* this wait is required to make sure that gdsc is powered on */
 	for (count = MAX_CHECK_LOOPS; count > 0; count--) {
 		power_status = dss_reg_r(&rsc->wrapper_io,
 				SDE_RSCC_PWR_CTRL, rsc->debug_mode);
@@ -405,19 +380,21 @@ int sde_rsc_mode2_exit(struct sde_rsc_priv *rsc, enum sde_rsc_state state)
 	dss_reg_w(&rsc->drv_io, SDE_RSC_SOLVER_SOLVER_MODES_ENABLED_DRV0,
 						0x3, rsc->debug_mode);
 
-	reg = dss_reg_r(&rsc->wrapper_io,
-			SDE_RSCC_WRAPPER_OVERRIDE_CTRL, rsc->debug_mode);
-	reg &= ~(BIT(0) | BIT(8));
-	dss_reg_w(&rsc->wrapper_io, SDE_RSCC_WRAPPER_OVERRIDE_CTRL,
-						reg, rsc->debug_mode);
-	wmb(); /* make sure to disable rsc solver state */
+	if (rsc->version >= SDE_RSC_REV_3) {
+		reg = dss_reg_r(&rsc->wrapper_io,
+				SDE_RSCC_WRAPPER_OVERRIDE_CTRL, rsc->debug_mode);
+		reg &= ~(BIT(0) | BIT(8));
+		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_WRAPPER_OVERRIDE_CTRL,
+							reg, rsc->debug_mode);
+		wmb();
 
-	reg = dss_reg_r(&rsc->wrapper_io,
-			SDE_RSCC_WRAPPER_OVERRIDE_CTRL, rsc->debug_mode);
-	reg |= (BIT(0) | BIT(8));
-	dss_reg_w(&rsc->wrapper_io, SDE_RSCC_WRAPPER_OVERRIDE_CTRL,
-						reg, rsc->debug_mode);
-	wmb(); /* make sure to enable rsc solver state */
+		reg = dss_reg_r(&rsc->wrapper_io,
+				SDE_RSCC_WRAPPER_OVERRIDE_CTRL, rsc->debug_mode);
+		reg |= (BIT(0) | BIT(8));
+		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_WRAPPER_OVERRIDE_CTRL,
+							reg, rsc->debug_mode);
+		wmb();
+	}
 
 	rsc_event_trigger(rsc, SDE_RSC_EVENT_POST_CORE_RESTORE);
 
@@ -430,7 +407,6 @@ static int sde_rsc_mode2_entry_trigger(struct sde_rsc_priv *rsc)
 	int count, wrapper_status;
 	unsigned long reg;
 
-	/* update qtimers to high during clk & video mode state */
 	if ((rsc->current_state == SDE_RSC_VID_STATE) ||
 			(rsc->current_state == SDE_RSC_CLK_STATE)) {
 		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_F0_QTMR_V1_CNTP_CVAL_HI,
@@ -446,24 +422,19 @@ static int sde_rsc_mode2_entry_trigger(struct sde_rsc_priv *rsc)
 	dss_reg_w(&rsc->wrapper_io, SDE_RSCC_WRAPPER_CTRL,
 					wrapper_status, rsc->debug_mode);
 
-	/**
-	 * force busy and idle during clk & video mode state because it
-	 * is trying to entry in mode-2 without turning on the vysnc.
-	 */
 	if ((rsc->current_state == SDE_RSC_VID_STATE) ||
 			(rsc->current_state == SDE_RSC_CLK_STATE)) {
 		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_WRAPPER_OVERRIDE_CTRL,
 				BIT(0) | BIT(1), rsc->debug_mode);
-		wmb(); /* force busy gurantee */
+		wmb();
 		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_WRAPPER_OVERRIDE_CTRL,
 				BIT(0) | BIT(9), rsc->debug_mode);
 	}
 
-	/* make sure that mode-2 is triggered before wait*/
 	wmb();
 
 	rc = -EBUSY;
-	/* this wait is required to turn off the rscc clocks */
+
 	for (count = MAX_CHECK_LOOPS; count > 0; count--) {
 		reg = dss_reg_r(&rsc->wrapper_io,
 				SDE_RSCC_PWR_CTRL, rsc->debug_mode);
@@ -495,28 +466,28 @@ static void sde_rsc_reset_mode_0_1(struct sde_rsc_priv *rsc)
 						0xffffff, rsc->debug_mode);
 		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_F1_QTMR_V1_CNTP_CVAL_LO,
 						0xffffffff, rsc->debug_mode);
-		/* unstick f1 qtimer */
+
 		wmb();
 
 		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_F1_QTMR_V1_CNTP_CVAL_HI,
 						0x0, rsc->debug_mode);
 		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_F1_QTMR_V1_CNTP_CVAL_LO,
 						0x0, rsc->debug_mode);
-		/* manually trigger f1 qtimer interrupt */
+
 		wmb();
 
 		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_F0_QTMR_V1_CNTP_CVAL_HI,
 						0xffffff, rsc->debug_mode);
 		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_F0_QTMR_V1_CNTP_CVAL_LO,
 						0xffffffff, rsc->debug_mode);
-		/* unstick f0 qtimer */
+
 		wmb();
 
 		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_F0_QTMR_V1_CNTP_CVAL_HI,
 						0x0, rsc->debug_mode);
 		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_F0_QTMR_V1_CNTP_CVAL_LO,
 						0x0, rsc->debug_mode);
-		/* manually trigger f0 qtimer interrupt */
+
 		wmb();
 	}
 }
@@ -552,7 +523,6 @@ static int sde_rsc_mode2_entry(struct sde_rsc_priv *rsc)
 				reg, rc);
 		SDE_EVT32(rc, reg, SDE_EVTLOG_ERROR);
 
-		/* avoid touching f1 qtimer for last try */
 		if (i != MAX_MODE2_ENTRY_TRY)
 			sde_rsc_reset_mode_0_1(rsc);
 	}
@@ -564,7 +534,7 @@ static int sde_rsc_mode2_entry(struct sde_rsc_priv *rsc)
 			(rsc->current_state == SDE_RSC_CLK_STATE)) {
 		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_WRAPPER_OVERRIDE_CTRL,
 					BIT(0) | BIT(8), rsc->debug_mode);
-		wmb(); /* force busy on vsync */
+		wmb();
 	}
 
 	rsc_event_trigger(rsc, SDE_RSC_EVENT_POST_CORE_PC);
@@ -610,7 +580,7 @@ static int sde_rsc_state_update(struct sde_rsc_priv *rsc,
 		reg &= ~(BIT(1) | BIT(2) | BIT(3) | BIT(6) | BIT(7) | BIT(9));
 		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_WRAPPER_OVERRIDE_CTRL,
 							reg, rsc->debug_mode);
-		/* make sure that solver is enabled */
+
 		wmb();
 
 		rsc_event_trigger(rsc, SDE_RSC_EVENT_SOLVER_ENABLED);
@@ -627,7 +597,7 @@ static int sde_rsc_state_update(struct sde_rsc_priv *rsc,
 		reg &= ~(BIT(1) | BIT(0));
 		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_WRAPPER_OVERRIDE_CTRL,
 							reg, rsc->debug_mode);
-		/* make sure that solver mode is override */
+
 		wmb();
 
 		rsc_event_trigger(rsc, SDE_RSC_EVENT_SOLVER_DISABLED);
@@ -641,7 +611,7 @@ static int sde_rsc_state_update(struct sde_rsc_priv *rsc,
 		reg &= ~BIT(0);
 		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_WRAPPER_OVERRIDE_CTRL,
 							reg, rsc->debug_mode);
-		/* make sure that solver mode is disabled */
+
 		wmb();
 		break;
 
@@ -698,7 +668,6 @@ int rsc_hw_init(struct sde_rsc_priv *rsc)
 		goto end;
 	}
 
-	/* make sure that hw is initialized */
 	wmb();
 
 	pr_info("sde rsc init successfully done\n");
@@ -818,17 +787,15 @@ int rsc_hw_vsync(struct sde_rsc_priv *rsc, enum rsc_vsync_req request,
 				rsc->debug_mode);
 
 	case VSYNC_ENABLE:
-		/* clear the current VSYNC value */
+
 		reg = BIT(9) | ((mode & 0x7) << 10);
 		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_WRAPPER_DEBUG_BUS,
 					reg, rsc->debug_mode);
 
-		/* enable the VSYNC logging */
 		reg = BIT(8) | ((mode & 0x7) << 10);
 		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_WRAPPER_DEBUG_BUS,
 				reg, rsc->debug_mode);
 
-		/* ensure vsync config has been written before waiting on it */
 		wmb();
 		break;
 
@@ -862,7 +829,7 @@ int rsc_hw_tcs_wait(struct sde_rsc_priv *rsc)
 						0x0, rsc->debug_mode);
 	seq_status = dss_reg_r(&rsc->wrapper_io, SDE_RSCC_WRAPPER_CTRL,
 			rsc->debug_mode) & BIT(1);
-	/* if seq busy - set TCS use OK to high and wait for 200us */
+
 	if (seq_status) {
 		dss_reg_w(&rsc->wrapper_io, SDE_RSCC_WRAPPER_CTRL,
 						0x1, rsc->debug_mode);
@@ -871,7 +838,6 @@ int rsc_hw_tcs_wait(struct sde_rsc_priv *rsc)
 						0x0, rsc->debug_mode);
 	}
 
-	/* check for sequence running status before exiting */
 	for (count = (MAX_CHECK_LOOPS / 4); count > 0; count--) {
 		seq_status = dss_reg_r(&rsc->wrapper_io, SDE_RSCC_WRAPPER_CTRL,
 				rsc->debug_mode) & BIT(1);

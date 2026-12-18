@@ -401,8 +401,16 @@ static int msm_vidc_populate_bus(struct device *dev,
 
 	rc = of_property_read_string(dev->of_node, "qcom,mode",
 			&bus->mode);
-	if (!rc && bus->mode) {
-		if (bus->mode && !strcmp(bus->mode, PERF_GOV))
+	if (rc) {
+		rc = of_property_read_string(dev->of_node, "qcom,bus-governor",
+				&bus->mode);
+		if (rc) {
+			rc = 0;
+			bus->mode = PERF_GOV;
+		}
+	}
+	if (bus->mode) {
+		if (!strcmp(bus->mode, PERF_GOV))
 			bus->is_prfm_gov_used = true;
 
 		if (strstr(bus->mode, "ar50"))

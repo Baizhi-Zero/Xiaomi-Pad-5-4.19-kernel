@@ -215,6 +215,8 @@ struct dsi_panel {
 	int panel_test_gpio;
 	int power_mode;
 	enum dsi_panel_physical_type panel_type;
+	bool dispparam_enabled;
+	char panel_read_data[64];
 };
 
 static inline bool dsi_panel_ulps_feature_enabled(struct dsi_panel *panel)
@@ -322,6 +324,9 @@ int dsi_panel_post_switch(struct dsi_panel *panel);
 
 int dsi_panel_match_fps_pen_setting(struct dsi_panel *panel,
 				struct dsi_display_mode *adj_mode);
+
+int dsi_panel_disp_param_set(struct dsi_panel *panel, int param);
+ssize_t dsi_panel_disp_param_get(struct dsi_panel *panel, char *buf);
 
 void dsi_dsc_pclk_param_calc(struct msm_display_dsc_info *dsc, int intf_width);
 

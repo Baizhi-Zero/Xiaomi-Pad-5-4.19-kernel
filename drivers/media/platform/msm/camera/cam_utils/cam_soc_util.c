@@ -1,15 +1,3 @@
-/* Copyright (c) 2015-2019, The Linux Foundation. All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 and
- * only version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- */
-
 #include <linux/of.h>
 #include <linux/clk.h>
 #include <linux/slab.h>
@@ -49,15 +37,6 @@ static int cam_soc_util_get_clk_level(struct cam_hw_soc_info *soc_info,
 	return -EINVAL;
 }
 
-/**
- * cam_soc_util_get_string_from_level()
- *
- * @brief:     Returns the string for a given clk level
- *
- * @level:     Clock level
- *
- * @return:    String corresponding to the clk level
- */
 static const char *cam_soc_util_get_string_from_level(
 	enum cam_vote_level level)
 {
@@ -83,16 +62,6 @@ static const char *cam_soc_util_get_string_from_level(
 	}
 }
 
-/**
- * cam_soc_util_get_supported_clk_levels()
- *
- * @brief:      Returns the string of all the supported clk levels for
- *              the given device
- *
- * @soc_info:   Device soc information
- *
- * @return:     String containing all supported clk levels
- */
 static const char *cam_soc_util_get_supported_clk_levels(
 	struct cam_hw_soc_info *soc_info)
 {
@@ -167,15 +136,6 @@ static int cam_soc_util_get_clk_lvl(void *data, u64 *val)
 DEFINE_SIMPLE_ATTRIBUTE(cam_soc_util_clk_lvl_control,
 	cam_soc_util_get_clk_lvl, cam_soc_util_set_clk_lvl, "%08llu");
 
-/**
- * cam_soc_util_create_clk_lvl_debugfs()
- *
- * @brief:      Creates debugfs files to view/control device clk rates
- *
- * @soc_info:   Device soc information
- *
- * @return:     Success or failure
- */
 static int cam_soc_util_create_clk_lvl_debugfs(
 	struct cam_hw_soc_info *soc_info)
 {
@@ -223,15 +183,6 @@ err:
 	return -ENOMEM;
 }
 
-/**
- * cam_soc_util_remove_clk_lvl_debugfs()
- *
- * @brief:      Removes the debugfs files used to view/control
- *              device clk rates
- *
- * @soc_info:   Device soc information
- *
- */
 static void cam_soc_util_remove_clk_lvl_debugfs(
 	struct cam_hw_soc_info *soc_info)
 {
@@ -269,19 +220,6 @@ int cam_soc_util_get_level_from_string(const char *string,
 	return 0;
 }
 
-/**
- * cam_soc_util_get_clk_level_to_apply()
- *
- * @brief:              Get the clock level to apply. If the requested level
- *                      is not valid, bump the level to next available valid
- *                      level. If no higher level found, return failure.
- *
- * @soc_info:           Device soc struct to be populated
- * @req_level:          Requested level
- * @apply_level         Level to apply
- *
- * @return:             success or failure
- */
 static int cam_soc_util_get_clk_level_to_apply(
 	struct cam_hw_soc_info *soc_info, enum cam_vote_level req_level,
 	enum cam_vote_level *apply_level)
@@ -375,17 +313,6 @@ int cam_soc_util_set_clk_flags(struct cam_hw_soc_info *soc_info,
 	return clk_set_flags(soc_info->clk[clk_index], flags);
 }
 
-/**
- * cam_soc_util_set_clk_rate()
- *
- * @brief:          Sets the given rate for the clk requested for
- *
- * @clk:            Clock structure information for which rate is to be set
- * @clk_name:       Name of the clock for which rate is being set
- * @clk_rate        Clock rate to be set
- *
- * @return:         Success or failure
- */
 static int cam_soc_util_set_clk_rate(struct clk *clk, const char *clk_name,
 	int64_t clk_rate)
 {
@@ -521,7 +448,7 @@ int cam_soc_util_get_option_clk_by_name(struct cam_hw_soc_info *soc_info,
 
 	*clk = cam_soc_util_option_clk_get(of_node, index);
 	if (IS_ERR(*clk)) {
-		CAM_ERR(CAM_UTIL, "No clk named %s found. Dev %s", clk_name,
+		CAM_DBG(CAM_UTIL, "No clk named %s found. Dev %s", clk_name,
 			soc_info->dev_name);
 		*clk_index = -1;
 		return -EFAULT;
@@ -539,10 +466,6 @@ int cam_soc_util_get_option_clk_by_name(struct cam_hw_soc_info *soc_info,
 		return rc;
 	}
 
-	/*
-	 * Option clocks are assumed to be available to single Device here.
-	 * Hence use INIT_RATE instead of NO_SET_RATE.
-	 */
 	*clk_rate = (*clk_rate == 0) ? (int32_t)INIT_RATE : *clk_rate;
 
 	CAM_DBG(CAM_UTIL, "clk_name %s index %d clk_rate %d",
@@ -583,17 +506,6 @@ int cam_soc_util_clk_disable(struct clk *clk, const char *clk_name)
 	return 0;
 }
 
-/**
- * cam_soc_util_clk_enable_default()
- *
- * @brief:              This function enables the default clocks present
- *                      in soc_info
- *
- * @soc_info:           Device soc struct to be populated
- * @clk_level:          Clk level to apply while enabling
- *
- * @return:             success or failure
- */
 int cam_soc_util_clk_enable_default(struct cam_hw_soc_info *soc_info,
 	enum cam_vote_level clk_level)
 {
@@ -644,16 +556,6 @@ clk_disable:
 	return rc;
 }
 
-/**
- * cam_soc_util_clk_disable_default()
- *
- * @brief:              This function disables the default clocks present
- *                      in soc_info
- *
- * @soc_info:           device soc struct to be populated
- *
- * @return:             success or failure
- */
 void cam_soc_util_clk_disable_default(struct cam_hw_soc_info *soc_info)
 {
 	int i;
@@ -668,16 +570,6 @@ void cam_soc_util_clk_disable_default(struct cam_hw_soc_info *soc_info)
 			soc_info->clk_name[i]);
 }
 
-/**
- * cam_soc_util_get_dt_clk_info()
- *
- * @brief:              Parse the DT and populate the Clock properties
- *
- * @soc_info:           device soc struct to be populated
- * @src_clk_str         name of src clock that has rate control
- *
- * @return:             success or failure
- */
 static int cam_soc_util_get_dt_clk_info(struct cam_hw_soc_info *soc_info)
 {
 	struct device_node *of_node = NULL;
@@ -969,7 +861,6 @@ static int cam_soc_util_get_gpio_info(struct cam_hw_soc_info *soc_info)
 
 	of_node = soc_info->dev->of_node;
 
-	/* Validate input parameters */
 	if (!of_node) {
 		CAM_ERR(CAM_UTIL, "Invalid param of_node");
 		return -EINVAL;
@@ -1036,7 +927,6 @@ static int cam_soc_util_request_gpio_table(
 			soc_info->gpio_data;
 	struct gpio *gpio_tbl = NULL;
 
-
 	if (!gpio_conf) {
 		CAM_DBG(CAM_UTIL, "No GPIO entry");
 		return 0;
@@ -1062,11 +952,7 @@ static int cam_soc_util_request_gpio_table(
 			rc = gpio_request_one(gpio_tbl[i].gpio,
 				gpio_tbl[i].flags, gpio_tbl[i].label);
 			if (rc) {
-				/*
-				 * After GPIO request fails, contine to
-				 * apply new gpios, outout a error message
-				 * for driver bringup debug
-				 */
+
 				CAM_ERR(CAM_UTIL, "gpio %d:%s request fails",
 					gpio_tbl[i].gpio, gpio_tbl[i].label);
 			}
@@ -1238,17 +1124,6 @@ int cam_soc_util_get_dt_properties(struct cam_hw_soc_info *soc_info)
 	return rc;
 }
 
-/**
- * cam_soc_util_get_regulator()
- *
- * @brief:              Get regulator resource named vdd
- *
- * @dev:                Device associated with regulator
- * @reg:                Return pointer to be filled with regulator on success
- * @rgltr_name:         Name of regulator to get
- *
- * @return:             0 for Success, negative value for failure
- */
 static int cam_soc_util_get_regulator(struct device *dev,
 	struct regulator **reg, const char *rgltr_name)
 {
@@ -1294,7 +1169,6 @@ int cam_soc_util_regulator_disable(struct regulator *rgltr,
 
 	return rc;
 }
-
 
 int cam_soc_util_regulator_enable(struct regulator *rgltr,
 	const char *rgltr_name,
@@ -1507,7 +1381,6 @@ int cam_soc_util_request_platform_resource(
 		soc_info->irq_data = irq_data;
 	}
 
-	/* Get Clock */
 	for (i = 0; i < soc_info->num_clk; i++) {
 		soc_info->clk[i] = clk_get(soc_info->dev,
 			soc_info->clk_name[i]);
@@ -1612,8 +1485,6 @@ int cam_soc_util_release_platform_resource(struct cam_hw_soc_info *soc_info)
 	if (soc_info->pinctrl_info.pinctrl)
 		devm_pinctrl_put(soc_info->pinctrl_info.pinctrl);
 
-
-	/* release for gpio */
 	cam_soc_util_request_gpio_table(soc_info, false);
 
 	if (soc_info->clk_control_enable)
@@ -1670,7 +1541,6 @@ disable_clk:
 disable_regulator:
 	cam_soc_util_regulator_disable_default(soc_info);
 
-
 	return rc;
 }
 
@@ -1712,10 +1582,6 @@ int cam_soc_util_reg_dump(struct cam_hw_soc_info *soc_info,
 
 	base_addr = CAM_SOC_GET_REG_MAP_START(soc_info, base_index);
 
-	/*
-	 * All error checking already done above,
-	 * hence ignoring the return value below.
-	 */
 	cam_io_dump(base_addr, offset, size);
 
 	return 0;

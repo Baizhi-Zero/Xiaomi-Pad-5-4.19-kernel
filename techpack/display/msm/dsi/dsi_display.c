@@ -182,6 +182,47 @@ void dsi_rect_intersect(const struct dsi_rect *r1,
 	}
 }
 
+int dsi_display_disp_param_set(struct dsi_display *display, int param)
+{
+	int rc = 0;
+	struct dsi_panel *panel;
+
+	if (!display || !display->panel)
+		return -EINVAL;
+
+	panel = display->panel;
+	mutex_lock(&panel->panel_lock);
+	if (!dsi_panel_initialized(panel) || !panel->dispparam_enabled) {
+		mutex_unlock(&panel->panel_lock);
+		return 0;
+	}
+
+	rc = dsi_display_clk_ctrl(display->dsi_clk_handle,
+			DSI_ALL_CLKS, DSI_CLK_ON);
+	if (rc) {
+		DSI_ERR("[%s] failed to enable DSI clocks for disp_param, rc=%d\n",
+			display->name, rc);
+		goto unlock;
+	}
+
+	rc = dsi_panel_disp_param_set(panel, param);
+
+	dsi_display_clk_ctrl(display->dsi_clk_handle,
+			DSI_ALL_CLKS, DSI_CLK_OFF);
+
+unlock:
+	mutex_unlock(&panel->panel_lock);
+	return rc;
+}
+
+ssize_t dsi_display_disp_param_get(struct dsi_display *display, char *buf)
+{
+	if (!display || !display->panel)
+		return 0;
+
+	return dsi_panel_disp_param_get(display->panel, buf);
+}
+
 int dsi_display_set_backlight(struct drm_connector *connector,
 		void *display, u32 bl_lvl)
 {

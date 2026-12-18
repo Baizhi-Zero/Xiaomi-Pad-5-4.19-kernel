@@ -1,17 +1,3 @@
-
-/*
- * drm_sysfs.c - Modifications to drm_sysfs_class.c to support
- *               extra sysfs attribute from DRM. Normal drm_sysfs_class
- *               does not allow adding attributes.
- *
- * Copyright (c) 2004 Jon Smirl <jonsmirl@gmail.com>
- * Copyright (c) 2003-2004 Greg Kroah-Hartman <greg@kroah.com>
- * Copyright (c) 2003-2004 IBM Corp.
- *
- * This file is released under the GPLv2
- *
- */
-
 #include <linux/device.h>
 #include <linux/kdev_t.h>
 #include <linux/gfp.h>
@@ -19,25 +5,13 @@
 #include <linux/export.h>
 
 #include <drm/drm_sysfs.h>
+#include <drm/drm_bridge.h>
+#include <drm/drm_encoder.h>
 #include <drm/drmP.h>
 #include "drm_internal.h"
 
 #define to_drm_minor(d) dev_get_drvdata(d)
 #define to_drm_connector(d) dev_get_drvdata(d)
-
-/**
- * DOC: overview
- *
- * DRM provides very little additional support to drivers for sysfs
- * interactions, beyond just all the standard stuff. Drivers who want to expose
- * additional sysfs properties and property groups can attach them at either
- * &drm_device.dev or &drm_connector.kdev.
- *
- * Registration is automatically handled when calling drm_dev_register(), or
- * drm_connector_register() in case of hot-plugged connectors. Unregistration is
- * also automatically handled by drm_dev_unregister() and
- * drm_connector_unregister().
- */
 
 static struct device_type drm_sysfs_device_minor = {
 	.name = "drm_minor"
@@ -52,16 +26,6 @@ static char *drm_devnode(struct device *dev, umode_t *mode)
 
 static CLASS_ATTR_STRING(version, S_IRUGO, "drm 1.1.0 20060810");
 
-/**
- * drm_sysfs_init - initialize sysfs helpers
- *
- * This is used to create the DRM class, which is the implicit parent of any
- * other top-level DRM sysfs objects.
- *
- * You must call drm_sysfs_destroy() to release the allocated resources.
- *
- * Return: 0 on success, negative error code on failure.
- */
 int drm_sysfs_init(void)
 {
 	int err;
@@ -81,11 +45,6 @@ int drm_sysfs_init(void)
 	return 0;
 }
 
-/**
- * drm_sysfs_destroy - destroys DRM class
- *
- * Destroy the DRM device class.
- */
 void drm_sysfs_destroy(void)
 {
 	if (IS_ERR_OR_NULL(drm_class))
@@ -95,9 +54,6 @@ void drm_sysfs_destroy(void)
 	drm_class = NULL;
 }
 
-/*
- * Connector properties
- */
 static ssize_t status_store(struct device *device,
 			   struct device_attribute *attr,
 			   const char *buf, size_t count)
@@ -229,16 +185,104 @@ static ssize_t modes_show(struct device *device,
 	return written;
 }
 
+static ssize_t panel_info_show(struct device *device,
+			       struct device_attribute *attr,
+			       char *buf)
+{
+	int written = 0;
+	char pname[128] = {0};
+	struct drm_connector *connector = to_drm_connector(device);
+	struct drm_encoder *encoder;
+	struct drm_bridge *bridge;
+
+	if (!connector)
+		return 0;
+
+	encoder = connector->encoder;
+	if (!encoder)
+		return 0;
+
+	bridge = encoder->bridge;
+	if (!bridge)
+		return 0;
+
+	written = drm_get_panel_info(bridge, pname);
+	if (written > 0)
+		return snprintf(buf, PAGE_SIZE, "panel_name=%s\n", pname);
+
+	return 0;
+}
+
+static ssize_t disp_param_show(struct device *device,
+			       struct device_attribute *attr,
+			       char *buf)
+{
+	struct drm_connector *connector = to_drm_connector(device);
+	struct drm_encoder *encoder;
+	struct drm_bridge *bridge;
+
+	if (!connector)
+		return 0;
+
+	encoder = connector->encoder;
+	if (!encoder)
+		return 0;
+
+	bridge = encoder->bridge;
+	if (!bridge)
+		return 0;
+
+	return drm_bridge_disp_param_get(bridge, buf);
+}
+
+static ssize_t disp_param_store(struct device *device,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	unsigned int param = 0;
+	struct drm_connector *connector;
+	struct drm_encoder *encoder;
+	struct drm_bridge *bridge;
+
+	if (!device)
+		return count;
+
+	connector = to_drm_connector(device);
+	if (!connector)
+		return count;
+
+	encoder = connector->encoder;
+	if (!encoder)
+		return count;
+
+	bridge = encoder->bridge;
+	if (!bridge)
+		return count;
+
+	if (kstrtouint(buf, 0, &param)) {
+		if (sscanf(buf, "0x%x", &param) != 1)
+			return count;
+	}
+
+	drm_bridge_disp_param_set(bridge, (int)param);
+
+	return count;
+}
+
 static DEVICE_ATTR_RW(status);
 static DEVICE_ATTR_RO(enabled);
 static DEVICE_ATTR_RO(dpms);
 static DEVICE_ATTR_RO(modes);
+static DEVICE_ATTR_RO(panel_info);
+static DEVICE_ATTR_RW(disp_param);
 
 static struct attribute *connector_dev_attrs[] = {
 	&dev_attr_status.attr,
 	&dev_attr_enabled.attr,
 	&dev_attr_dpms.attr,
 	&dev_attr_modes.attr,
+	&dev_attr_panel_info.attr,
+	&dev_attr_disp_param.attr,
 	NULL
 };
 
@@ -284,7 +328,6 @@ int drm_sysfs_connector_add(struct drm_connector *connector)
 		return PTR_ERR(connector->kdev);
 	}
 
-	/* Let userspace know we have a new connector */
 	drm_sysfs_hotplug_event(dev);
 
 	return 0;
@@ -311,14 +354,6 @@ void drm_sysfs_lease_event(struct drm_device *dev)
 	kobject_uevent_env(&dev->primary->kdev->kobj, KOBJ_CHANGE, envp);
 }
 
-/**
- * drm_sysfs_hotplug_event - generate a DRM uevent
- * @dev: DRM device
- *
- * Send a uevent for the DRM device specified by @dev.  Currently we only
- * set HOTPLUG=1 in the uevent environment, but this could be expanded to
- * deal with other types of events.
- */
 void drm_sysfs_hotplug_event(struct drm_device *dev)
 {
 	char *event_string = "HOTPLUG=1";
@@ -369,14 +404,6 @@ err_free:
 	return ERR_PTR(r);
 }
 
-/**
- * drm_class_device_register - register new device with the DRM sysfs class
- * @dev: device to register
- *
- * Registers a new &struct device within the DRM sysfs class. Essentially only
- * used by ttm to have a place for its global settings. Drivers should never use
- * this.
- */
 int drm_class_device_register(struct device *dev)
 {
 	if (!drm_class || IS_ERR(drm_class))
@@ -387,14 +414,6 @@ int drm_class_device_register(struct device *dev)
 }
 EXPORT_SYMBOL_GPL(drm_class_device_register);
 
-/**
- * drm_class_device_unregister - unregister device with the DRM sysfs class
- * @dev: device to unregister
- *
- * Unregisters a &struct device from the DRM sysfs class. Essentially only used
- * by ttm to have a place for its global settings. Drivers should never use
- * this.
- */
 void drm_class_device_unregister(struct device *dev)
 {
 	return device_unregister(dev);

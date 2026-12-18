@@ -287,4 +287,7 @@ int dsi_display_cont_splash_config(void *display);
 int dsi_display_get_panel_vfp(void *display,
 	int h_active, int v_active);
 
+int dsi_display_disp_param_set(struct dsi_display *display, int param);
+ssize_t dsi_display_disp_param_get(struct dsi_display *display, char *buf);
+
 #endif

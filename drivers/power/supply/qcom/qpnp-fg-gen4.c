@@ -314,6 +314,7 @@ struct fg_gen4_chip {
 	bool			vbatt_low;
 	bool			chg_term_good;
 	bool			soc_scale_mode;
+	bool			fastcharge_mode_enabled;
 };
 
 struct bias_config {
@@ -4428,6 +4429,33 @@ static int fg_psy_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CALIBRATE:
 		pval->intval = chip->calib_level;
 		break;
+	case POWER_SUPPLY_PROP_FASTCHARGE_MODE:
+		pval->intval = chip->fastcharge_mode_enabled;
+		break;
+	case POWER_SUPPLY_PROP_AUTHENTIC: {
+		struct power_supply *vpsy = power_supply_get_by_name("batt_verify");
+		struct power_supply *spsy = power_supply_get_by_name("batt_verify_slave");
+		union power_supply_propval v1 = {0}, v2 = {0};
+		int r1 = -ENODEV, r2 = -ENODEV;
+
+		if (vpsy) {
+			r1 = power_supply_get_property(vpsy,
+					POWER_SUPPLY_PROP_AUTHEN_RESULT, &v1);
+			power_supply_put(vpsy);
+		}
+		if (spsy) {
+			r2 = power_supply_get_property(spsy,
+					POWER_SUPPLY_PROP_AUTHEN_RESULT, &v2);
+			power_supply_put(spsy);
+		}
+		if (!r1 && !r2)
+			pval->intval = (v1.intval == 1 && v2.intval == 1) ? 1 : 0;
+		else if (!r1)
+			pval->intval = (v1.intval == 1) ? 1 : 0;
+		else
+			pval->intval = 0;
+		break;
+	}
 	default:
 		pr_err("unsupported property %d\n", psp);
 		rc = -EINVAL;
@@ -4522,6 +4550,9 @@ static int fg_psy_set_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CALIBRATE:
 		rc = fg_gen4_set_calibrate_level(chip, pval->intval);
 		break;
+	case POWER_SUPPLY_PROP_FASTCHARGE_MODE:
+		chip->fastcharge_mode_enabled = !!pval->intval;
+		break;
 	default:
 		break;
 	}
@@ -4542,6 +4573,7 @@ static int fg_property_is_writeable(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CLEAR_SOH:
 	case POWER_SUPPLY_PROP_BATT_AGE_LEVEL:
 	case POWER_SUPPLY_PROP_CALIBRATE:
+	case POWER_SUPPLY_PROP_FASTCHARGE_MODE:
 		return 1;
 	default:
 		break;
@@ -4573,6 +4605,7 @@ static enum power_supply_property fg_psy_props[] = {
 	POWER_SUPPLY_PROP_CHARGE_FULL,
 	POWER_SUPPLY_PROP_CHARGE_COUNTER,
 	POWER_SUPPLY_PROP_CHARGE_COUNTER_SHADOW,
+	POWER_SUPPLY_PROP_CYCLE_COUNT,
 	POWER_SUPPLY_PROP_CYCLE_COUNTS,
 	POWER_SUPPLY_PROP_SOC_REPORTING_READY,
 	POWER_SUPPLY_PROP_CLEAR_SOH,
@@ -4589,6 +4622,8 @@ static enum power_supply_property fg_psy_props[] = {
 	POWER_SUPPLY_PROP_POWER_AVG,
 	POWER_SUPPLY_PROP_SCALE_MODE_EN,
 	POWER_SUPPLY_PROP_CALIBRATE,
+	POWER_SUPPLY_PROP_FASTCHARGE_MODE,
+	POWER_SUPPLY_PROP_AUTHENTIC,
 };
 
 static const struct power_supply_desc fg_psy_desc = {

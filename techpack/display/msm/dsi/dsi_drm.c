@@ -561,14 +561,63 @@ int dsi_conn_get_mode_info(struct drm_connector *connector,
 	return 0;
 }
 
+static void dsi_bridge_disp_param_set(struct drm_bridge *bridge, int cmd)
+{
+	struct dsi_bridge *c_bridge;
+	int rc;
+
+	if (!bridge)
+		return;
+
+	c_bridge = to_dsi_bridge(bridge);
+	if (!c_bridge || !c_bridge->display)
+		return;
+
+	rc = dsi_display_disp_param_set(c_bridge->display, cmd);
+	if (rc)
+		DSI_ERR("[%d] DSI disp_param_set failed, rc=%d\n",
+			c_bridge->id, rc);
+}
+
+static ssize_t dsi_bridge_disp_param_get(struct drm_bridge *bridge, char *buf)
+{
+	struct dsi_bridge *c_bridge;
+
+	if (!bridge)
+		return 0;
+
+	c_bridge = to_dsi_bridge(bridge);
+	if (!c_bridge || !c_bridge->display)
+		return 0;
+
+	return dsi_display_disp_param_get(c_bridge->display, buf);
+}
+
+static int dsi_bridge_get_panel_info(struct drm_bridge *bridge, char *buf)
+{
+	struct dsi_bridge *c_bridge;
+
+	if (!bridge || !buf)
+		return 0;
+
+	c_bridge = to_dsi_bridge(bridge);
+	if (!c_bridge || !c_bridge->display || !c_bridge->display->name)
+		return 0;
+
+	return snprintf(buf, 128, "%s", c_bridge->display->name);
+}
+
 static const struct drm_bridge_funcs dsi_bridge_ops = {
-	.attach       = dsi_bridge_attach,
-	.mode_fixup   = dsi_bridge_mode_fixup,
-	.pre_enable   = dsi_bridge_pre_enable,
-	.enable       = dsi_bridge_enable,
-	.disable      = dsi_bridge_disable,
-	.post_disable = dsi_bridge_post_disable,
-	.mode_set     = dsi_bridge_mode_set,
+	.attach              = dsi_bridge_attach,
+	.mode_fixup          = dsi_bridge_mode_fixup,
+	.pre_enable          = dsi_bridge_pre_enable,
+	.enable              = dsi_bridge_enable,
+	.disable             = dsi_bridge_disable,
+	.post_disable        = dsi_bridge_post_disable,
+	.mode_set            = dsi_bridge_mode_set,
+	.disp_param_set      = dsi_bridge_disp_param_set,
+	.disp_param_get      = dsi_bridge_disp_param_get,
+	.disp_get_panel_info = dsi_bridge_get_panel_info,
 };
 
 int dsi_conn_set_info_blob(struct drm_connector *connector,

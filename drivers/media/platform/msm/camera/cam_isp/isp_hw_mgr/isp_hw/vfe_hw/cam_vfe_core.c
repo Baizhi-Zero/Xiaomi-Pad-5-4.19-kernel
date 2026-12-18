@@ -1,15 +1,3 @@
-/* Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 and
- * only version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- */
-
 #include <linux/delay.h>
 #include <linux/slab.h>
 #include <linux/list.h>
@@ -92,7 +80,6 @@ int cam_vfe_put_evt_payload(void             *core_info,
 	*evt_payload = NULL;
 	spin_unlock_irqrestore(&vfe_core_info->spin_lock, flags);
 
-
 	return 0;
 }
 
@@ -131,16 +118,12 @@ int cam_vfe_reset_irq_top_half(uint32_t    evt_id,
 	CAM_DBG(CAM_ISP, "IRQ status_0 = 0x%x", th_payload->evt_status_arr[0]);
 
 	if (th_payload->evt_status_arr[0] & (1<<31)) {
-		/*
-		 * Clear All IRQs to avoid spurious IRQs immediately
-		 * after Reset Done.
-		 */
+
 		cam_io_w(0xFFFFFFFF, handler_priv->mem_base + 0x64);
 		cam_io_w(0xFFFFFFFF, handler_priv->mem_base + 0x68);
 		cam_io_w(0x1, handler_priv->mem_base + 0x58);
 		CAM_DBG(CAM_ISP, "Calling Complete for RESET CMD");
 		complete(handler_priv->reset_complete);
-
 
 		rc = 0;
 	}
@@ -164,10 +147,7 @@ static int cam_vfe_irq_err_top_half(uint32_t    evt_id,
 
 	handler_priv = th_payload->handler_priv;
 	core_info =  handler_priv->core_info;
-	/*
-	 *  need to handle overflow condition here, otherwise irq storm
-	 *  will block everything
-	 */
+
 	if (th_payload->evt_status_arr[1] ||
 		(th_payload->evt_status_arr[0] & camif_irq_err_reg_mask[0])) {
 		CAM_ERR(CAM_ISP,
@@ -246,7 +226,6 @@ int cam_vfe_init_hw(void *hw_priv, void *init_hw_args, uint32_t arg_size)
 	soc_info = &vfe_hw->soc_info;
 	core_info = (struct cam_vfe_hw_core_info *)vfe_hw->core_info;
 
-	/* Turn ON Regulators, Clocks and other SOC resources */
 	rc = cam_vfe_enable_soc_resources(soc_info);
 	if (rc) {
 		CAM_ERR(CAM_ISP, "Enable SOC failed");
@@ -265,7 +244,6 @@ int cam_vfe_init_hw(void *hw_priv, void *init_hw_args, uint32_t arg_size)
 
 	CAM_DBG(CAM_ISP, "Enable soc done");
 
-	/* Do HW Reset */
 	rc = cam_vfe_reset(hw_priv, &reset_core_args, sizeof(uint32_t));
 	if (rc) {
 		CAM_ERR(CAM_ISP, "Reset Failed rc=%d", rc);
@@ -366,7 +344,6 @@ int cam_vfe_deinit_hw(void *hw_priv, void *deinit_hw_args, uint32_t arg_size)
 
 	rc = cam_vfe_reset(hw_priv, &reset_core_args, sizeof(uint32_t));
 
-	/* Turn OFF Regulators, Clocks and other SOC resources */
 	CAM_DBG(CAM_ISP, "Disable SOC resource");
 	rc = cam_vfe_disable_soc_resources(soc_info);
 	if (rc)
@@ -416,7 +393,7 @@ int cam_vfe_reset(void *hw_priv, void *reset_core_args, uint32_t arg_size)
 	core_info->vfe_top->hw_ops.reset(core_info->vfe_top->top_priv,
 		reset_core_args, arg_size);
 	CAM_DBG(CAM_ISP, "waiting for vfe reset complete");
-	/* Wait for Completion or Timeout of 500ms */
+
 	rc = wait_for_completion_timeout(&vfe_hw->hw_complete, 500);
 	if (!rc)
 		CAM_ERR(CAM_ISP, "Error! Reset Timeout");
@@ -496,7 +473,6 @@ int cam_vfe_reserve(void *hw_priv, void *reserve_args, uint32_t arg_size)
 	struct cam_vfe_acquire_args       *acquire;
 	int rc = -ENODEV;
 
-
 	if (!hw_priv || !reserve_args || (arg_size !=
 		sizeof(struct cam_vfe_acquire_args))) {
 		CAM_ERR(CAM_ISP, "Invalid input arguments");
@@ -529,7 +505,6 @@ int cam_vfe_reserve(void *hw_priv, void *reserve_args, uint32_t arg_size)
 
 	return rc;
 }
-
 
 int cam_vfe_release(void *hw_priv, void *release_args, uint32_t arg_size)
 {
@@ -569,7 +544,6 @@ int cam_vfe_release(void *hw_priv, void *release_args, uint32_t arg_size)
 
 	return rc;
 }
-
 
 int cam_vfe_start(void *hw_priv, void *start_args, uint32_t arg_size)
 {
@@ -866,8 +840,8 @@ int cam_vfe_core_init(struct cam_vfe_hw_core_info  *core_info,
 		goto deinit_top;
 	}
 
-	/* Read Bus is not valid for vfe-lite */
-	if ((hw_intf->hw_idx == 0) || (hw_intf->hw_idx == 1)) {
+	if (((hw_intf->hw_idx == 0) || (hw_intf->hw_idx == 1)) &&
+		vfe_hw_info->bus_rd_hw_info) {
 		rc = cam_vfe_bus_init(vfe_hw_info->bus_rd_version, BUS_TYPE_RD,
 			soc_info, hw_intf, vfe_hw_info->bus_rd_hw_info,
 			core_info->vfe_irq_controller, &core_info->vfe_rd_bus);

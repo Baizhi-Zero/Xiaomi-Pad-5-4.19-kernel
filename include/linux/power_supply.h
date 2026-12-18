@@ -444,6 +444,7 @@ enum power_supply_property {
 	POWER_SUPPLY_PROP_REVERSE_IOUT,
 	POWER_SUPPLY_PROP_RX_OP_BLE,
 	POWER_SUPPLY_PROP_OP_BLE,
+	POWER_SUPPLY_PROP_NIGHT_CHARGING,
 };
 
 enum power_supply_type {

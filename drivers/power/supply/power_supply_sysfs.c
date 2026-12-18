@@ -617,6 +617,7 @@ static struct device_attribute power_supply_attrs[] = {
 	POWER_SUPPLY_ATTR(reverse_iout),
 	POWER_SUPPLY_ATTR(rx_op_ble),
 	POWER_SUPPLY_ATTR(op_ble),
+	POWER_SUPPLY_ATTR(night_charging),
 };
 
 static struct attribute *

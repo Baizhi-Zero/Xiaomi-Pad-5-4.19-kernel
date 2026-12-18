@@ -3000,14 +3000,15 @@ int dsi_ctrl_clear_slave_dma_status(struct dsi_ctrl *dsi_ctrl, u32 flags)
 	struct dsi_ctrl_hw_ops dsi_hw_ops;
 	u32 status;
 	u32 mask = DSI_CMD_MODE_DMA_DONE;
-	int rc = 0, wait_for_done = 5;
+	int rc = 0, wait_for_done = 200;
 
 	if (!dsi_ctrl) {
 		DSI_CTRL_ERR(dsi_ctrl, "Invalid params\n");
 		return -EINVAL;
 	}
 
-	if (!(flags & DSI_CTRL_CMD_LAST_COMMAND))
+	if (!(flags & DSI_CTRL_CMD_LAST_COMMAND) ||
+			(flags & DSI_CTRL_CMD_ASYNC_WAIT))
 		return rc;
 
 	SDE_EVT32(dsi_ctrl->cell_index, SDE_EVTLOG_FUNC_ENTRY);

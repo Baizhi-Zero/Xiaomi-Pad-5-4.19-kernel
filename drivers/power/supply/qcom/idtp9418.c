@@ -5023,6 +5023,9 @@ static int idtp9220_get_prop(struct power_supply *psy,
 		else
 			val->intval = 0;
 		break;
+	case POWER_SUPPLY_PROP_DIV_2_MODE:
+		val->intval = 0;
+		break;
 	case POWER_SUPPLY_PROP_OTG_STATE:
 		if (!di->power_good_flag) {
 			val->intval = 0;
@@ -5033,6 +5036,7 @@ static int idtp9220_get_prop(struct power_supply *psy,
 			val->intval = temp;
 		else
 			val->intval = 0;
+		break;
 	default:
 		return -EINVAL;
 	}
