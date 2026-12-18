@@ -6,13 +6,13 @@ The project is based on Google's Linux Kernel 4.19 source, incorporating selecte
 
 The project focuses on Android compatibility, hardware driver adaptation, graphics performance, system stability, and overall daily user experience.
 
-Currently, the kernel successfully boots into the Android userspace, with core hardware functionality—including the display, touchscreen, GPU, Wi-Fi, Bluetooth, speaker, and microphone—largely operational. Camera support has not yet been implemented.
-
 The project remains under active development.
 
-Contributors
-
 Developer: Baizhi-Zero, Gemini
+
+Code Audit: Baizhi-Zero, ChatGPT
+
+Assistant: °⊥⋊ɹ∀°
 
 License
 
