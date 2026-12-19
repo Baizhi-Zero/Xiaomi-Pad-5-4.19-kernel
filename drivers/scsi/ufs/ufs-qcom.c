@@ -1768,8 +1768,11 @@ __setup("androidboot.bootdevice=", get_android_boot_dev);
 
 static void ufs_qcom_parse_lpm(struct ufs_qcom_host *host)
 {
-	host->disable_lpm = 1;
-	pr_info("%s: will disable all LPM modes\n", __func__);
+	struct device_node *node = host->hba->dev->of_node;
+
+	host->disable_lpm = of_property_read_bool(node, "qcom,disable-lpm");
+	if (host->disable_lpm)
+		pr_info("%s: will disable all LPM modes\n", __func__);
 }
 
 static int ufs_qcom_parse_reg_info(struct ufs_qcom_host *host, char *name,

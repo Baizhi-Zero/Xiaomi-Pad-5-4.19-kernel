@@ -1,3 +1,4 @@
+ccflags-y += -O3 -march=armv8.2-a+nolse
 #
 # linux/arch/arm64/crypto/Makefile
 #

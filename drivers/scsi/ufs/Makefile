@@ -1,3 +1,4 @@
+ccflags-y += -O2 -march=armv8.2-a+nolse
 # SPDX-License-Identifier: GPL-2.0
 # UFSHCD makefile
 obj-$(CONFIG_SCSI_UFS_DWC_TC_PCI) += tc-dwc-g210-pci.o ufshcd-dwc.o tc-dwc-g210.o

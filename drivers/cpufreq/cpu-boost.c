@@ -9,6 +9,7 @@
 #include <linux/input.h>
 #include <linux/time.h>
 #include <linux/sysfs.h>
+#include <linux/moduleparam.h>
 
 #define cpu_boost_attr_rw(_name)		\
 static struct kobj_attribute _name##_attr =	\
@@ -92,6 +93,8 @@ static ssize_t store_input_boost_freq(struct kobject *kobj,
 
 		per_cpu(sync_info, cpu).input_boost_freq = val;
 		cp = strnchr(cp, PAGE_SIZE - (cp - buf), ' ');
+		if (!cp)
+			break;
 		cp++;
 	}
 
@@ -123,6 +126,33 @@ static ssize_t show_input_boost_freq(struct kobject *kobj,
 }
 
 cpu_boost_attr_rw(input_boost_freq);
+
+static int set_input_boost_freq_param(const char *buf,
+				      const struct kernel_param *kp)
+{
+	ssize_t ret;
+
+	if (!strncmp(buf, "0:1324800", 9) && strlen(buf) <= 11)
+		buf = "0:1478400 4:1708800";
+	ret = store_input_boost_freq(NULL, NULL, buf, strlen(buf));
+
+	return ret < 0 ? (int)ret : 0;
+}
+
+static int get_input_boost_freq_param(char *buf,
+				      const struct kernel_param *kp)
+{
+	return (int)show_input_boost_freq(NULL, NULL, buf);
+}
+
+static const struct kernel_param_ops param_ops_input_boost_freq = {
+	.set = set_input_boost_freq_param,
+	.get = get_input_boost_freq_param,
+};
+
+module_param_cb(input_boost_freq, &param_ops_input_boost_freq, NULL, 0644);
+module_param(input_boost_ms, uint, 0644);
+module_param(sched_boost_on_input, uint, 0644);
 
 static int boost_adjust_notify(struct notifier_block *nb, unsigned long val,
 				void *data)

@@ -1,3 +1,4 @@
+ccflags-y += -O3 -march=armv8.2-a+nolse
 # SPDX-License-Identifier: GPL-2.0
 ifdef CONFIG_FUNCTION_TRACER
 CFLAGS_REMOVE_clock.o = $(CC_FLAGS_FTRACE)

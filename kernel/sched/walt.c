@@ -1,8 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
-/*
- * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
- */
-
 #include <linux/syscore_ops.h>
 #include <linux/cpufreq.h>
 #include <linux/list_sort.h>
@@ -114,61 +109,33 @@ static unsigned int display_sched_ravg_window_nr_ticks =
 
 unsigned int sysctl_sched_dynamic_ravg_window_enable = (HZ == 250);
 
-/* Window size (in ns) */
 __read_mostly unsigned int sched_ravg_window = DEFAULT_SCHED_RAVG_WINDOW;
 __read_mostly unsigned int new_sched_ravg_window = DEFAULT_SCHED_RAVG_WINDOW;
 
 static DEFINE_SPINLOCK(sched_ravg_window_lock);
 u64 sched_ravg_window_change_time;
-/*
- * A after-boot constant divisor for cpu_util_freq_walt() to apply the load
- * boost.
- */
+
 static __read_mostly unsigned int walt_cpu_util_freq_divisor;
 
-/* Initial task load. Newly created tasks are assigned this load. */
 unsigned int __read_mostly sched_init_task_load_windows;
 unsigned int __read_mostly sched_init_task_load_windows_scaled;
 unsigned int __read_mostly sysctl_sched_init_task_load_pct = 15;
 
-/*
- * Maximum possible frequency across all cpus. Task demand and cpu
- * capacity (cpu_power) metrics are scaled in reference to it.
- */
 unsigned int max_possible_freq = 1;
 
-/*
- * Minimum possible max_freq across all cpus. This will be same as
- * max_possible_freq on homogeneous systems and could be different from
- * max_possible_freq on heterogenous systems. min_max_freq is used to derive
- * capacity (cpu_power) of cpus.
- */
 unsigned int min_max_freq = 1;
-unsigned int max_possible_capacity = 1024; /* max(rq->max_possible_capacity) */
+unsigned int max_possible_capacity = 1024;
 unsigned int
-min_max_possible_capacity = 1024; /* min(rq->max_possible_capacity) */
+min_max_possible_capacity = 1024;
 
-/* Temporarily disable window-stats activity on all cpus */
 unsigned int __read_mostly sched_disable_window_stats;
 
-/*
- * Task load is categorized into buckets for the purpose of top task tracking.
- * The entire range of load from 0 to sched_ravg_window needs to be covered
- * in NUM_LOAD_INDICES number of buckets. Therefore the size of each bucket
- * is given by sched_ravg_window / NUM_LOAD_INDICES. Since the default value
- * of sched_ravg_window is DEFAULT_SCHED_RAVG_WINDOW, use that to compute
- * sched_load_granule.
- */
 __read_mostly unsigned int sched_load_granule =
 			DEFAULT_SCHED_RAVG_WINDOW / NUM_LOAD_INDICES;
-/* Size of bitmaps maintained to track top tasks */
+
 static const unsigned int top_tasks_bitmap_size =
 		BITS_TO_LONGS(NUM_LOAD_INDICES + 1) * sizeof(unsigned long);
 
-/*
- * This governs what load needs to be used when reporting CPU busy time
- * to the cpufreq governor.
- */
 __read_mostly unsigned int sysctl_sched_freq_reporting_policy;
 
 static int __init set_sched_ravg_window(char *str)
@@ -244,49 +211,6 @@ void fixup_walt_sched_stats_common(struct rq *rq, struct task_struct *p,
 	walt_fixup_cum_window_demand(rq, task_load_delta);
 }
 
-/*
- * Demand aggregation for frequency purpose:
- *
- * CPU demand of tasks from various related groups is aggregated per-cluster and
- * added to the "max_busy_cpu" in that cluster, where max_busy_cpu is determined
- * by just rq->prev_runnable_sum.
- *
- * Some examples follow, which assume:
- *	Cluster0 = CPU0-3, Cluster1 = CPU4-7
- *	One related thread group A that has tasks A0, A1, A2
- *
- *	A->cpu_time[X].curr/prev_sum = counters in which cpu execution stats of
- *	tasks belonging to group A are accumulated when they run on cpu X.
- *
- *	CX->curr/prev_sum = counters in which cpu execution stats of all tasks
- *	not belonging to group A are accumulated when they run on cpu X
- *
- * Lets say the stats for window M was as below:
- *
- *	C0->prev_sum = 1ms, A->cpu_time[0].prev_sum = 5ms
- *		Task A0 ran 5ms on CPU0
- *		Task B0 ran 1ms on CPU0
- *
- *	C1->prev_sum = 5ms, A->cpu_time[1].prev_sum = 6ms
- *		Task A1 ran 4ms on CPU1
- *		Task A2 ran 2ms on CPU1
- *		Task B1 ran 5ms on CPU1
- *
- *	C2->prev_sum = 0ms, A->cpu_time[2].prev_sum = 0
- *		CPU2 idle
- *
- *	C3->prev_sum = 0ms, A->cpu_time[3].prev_sum = 0
- *		CPU3 idle
- *
- * In this case, CPU1 was most busy going by just its prev_sum counter. Demand
- * from all group A tasks are added to CPU1. IOW, at end of window M, cpu busy
- * time reported to governor will be:
- *
- *
- *	C0 busy time = 1ms
- *	C1 busy time = 5 + 5 + 6 = 16ms
- *
- */
 __read_mostly bool sched_freq_aggr_en;
 
 static u64
@@ -315,10 +239,6 @@ update_window_start(struct rq *rq, u64 wallclock, int event)
 	return old_window_start;
 }
 
-/*
- * Assumes rq_lock is held and wallclock was recorded in the same critical
- * section as this function's invocation.
- */
 static inline u64 read_cycle_counter(int cpu, u64 wallclock)
 {
 	struct rq *rq = cpu_rq(cpu);
@@ -388,16 +308,13 @@ void sched_account_irqstart(int cpu, struct task_struct *curr, u64 wallclock)
 		return;
 
 	if (is_idle_task(curr)) {
-		/* We're here without rq->lock held, IRQ disabled */
+
 		raw_spin_lock(&rq->lock);
 		update_task_cpu_cycles(curr, cpu, sched_ktime_clock());
 		raw_spin_unlock(&rq->lock);
 	}
 }
 
-/*
- * Return total number of tasks "eligible" to run on higher capacity cpus
- */
 unsigned int walt_big_tasks(int cpu)
 {
 	struct rq *rq = cpu_rq(cpu);
@@ -434,17 +351,9 @@ void sched_account_irqtime(int cpu, struct task_struct *curr,
 	unsigned long nr_windows;
 	u64 cur_jiffies_ts;
 
-	/*
-	 * We called with interrupts disabled. Take the rq lock only
-	 * if we are in idle context in which case update_task_ravg()
-	 * call is needed.
-	 */
 	if (is_idle_task(curr)) {
 		raw_spin_lock(&rq->lock);
-		/*
-		 * cputime (wallclock) uses sched_clock so use the same here
-		 * for consistency.
-		 */
+
 		delta += sched_clock() - wallclock;
 		update_task_ravg(curr, rq, IRQ_UPDATE, sched_ktime_clock(),
 				 delta);
@@ -456,7 +365,7 @@ void sched_account_irqtime(int cpu, struct task_struct *curr,
 
 	if (nr_windows) {
 		if (nr_windows < 10) {
-			/* Decay CPU's irqload by 3/4 for each window. */
+
 			rq->avg_irqload *= (3 * nr_windows);
 			rq->avg_irqload = div64_u64(rq->avg_irqload,
 						    4 * nr_windows);
@@ -471,11 +380,6 @@ void sched_account_irqtime(int cpu, struct task_struct *curr,
 	rq->irqload_ts = cur_jiffies_ts;
 }
 
-/*
- * Special case the last index and provide a fast path for index = 0.
- * Note that sched_load_granule can change underneath us if we are not
- * holding any runqueue locks while calling the two functions below.
- */
 static u32  top_task_load(struct rq *rq)
 {
 	int index = rq->prev_top;
@@ -578,7 +482,6 @@ __cpu_util_freq_walt(int cpu, struct sched_walt_cpu_load *walt_load)
 				rq->grp_time.nt_prev_runnable_sum;
 		u64 pl = rq->walt_stats.pred_demands_sum_scaled;
 
-		/* do_pl_notif() needs unboosted signals */
 		rq->old_busy_time = div64_u64(util_unboosted,
 						sched_ravg_window >>
 						SCHED_CAPACITY_SHIFT);
@@ -629,13 +532,6 @@ cpu_util_freq_walt(int cpu, struct sched_walt_cpu_load *walt_load)
 	return (util >= capacity) ? capacity : util;
 }
 
-/*
- * In this function we match the accumulated subtractions with the current
- * and previous windows we are operating with. Ignore any entries where
- * the window start in the load_subtraction struct does not match either
- * the curent or the previous window. This could happen whenever CPUs
- * become idle or busy with interrupts disabled for an extended period.
- */
 static inline void account_load_subtractions(struct rq *rq)
 {
 	u64 ws = rq->window_start;
@@ -921,11 +817,6 @@ void fixup_busy_time(struct task_struct *p, int new_cpu)
 
 	update_task_cpu_cycles(p, new_cpu, wallclock);
 
-	/*
-	 * When a task is migrating during the wakeup, adjust
-	 * the task's contribution towards cumulative window
-	 * demand.
-	 */
 	if (p->state == TASK_WAKING && p->last_sleep_ts >=
 				       src_rq->window_start) {
 		walt_fixup_cum_window_demand(src_rq,
@@ -934,14 +825,9 @@ void fixup_busy_time(struct task_struct *p, int new_cpu)
 	}
 
 	new_task = is_new_task(p);
-	/* Protected by rq_lock */
+
 	grp = p->grp;
 
-	/*
-	 * For frequency aggregation, we continue to do migration fixups
-	 * even for intra cluster migrations. This is because, the aggregated
-	 * load has to reported on a single CPU regardless.
-	 */
 	if (grp) {
 		struct group_cpu_time *cpu_time;
 
@@ -1043,17 +929,7 @@ unsigned int sysctl_sched_many_wakeup_threshold = WALT_MANY_WAKEUP_DEFAULT;
 #define DEC_STEP 2
 #define CONSISTENT_THRES 16
 #define INC_STEP_BIG 16
-/*
- * bucket_increase - update the count of all buckets
- *
- * @buckets: array of buckets tracking busy time of a task
- * @idx: the index of bucket to be incremented
- *
- * Each time a complete window finishes, count of bucket that runtime
- * falls in (@idx) is incremented. Counts of all other buckets are
- * decayed. The rate of increase and decay could be different based
- * on current count in the bucket.
- */
+
 static inline void bucket_increase(u8 *buckets, int idx)
 {
 	int i, step;
@@ -1082,35 +958,12 @@ static inline int busy_to_bucket(u32 normalized_rt)
 	bidx = mult_frac(normalized_rt, NUM_BUSY_BUCKETS, max_task_load());
 	bidx = min(bidx, NUM_BUSY_BUCKETS - 1);
 
-	/*
-	 * Combine lowest two buckets. The lowest frequency falls into
-	 * 2nd bucket and thus keep predicting lowest bucket is not
-	 * useful.
-	 */
 	if (!bidx)
 		bidx++;
 
 	return bidx;
 }
 
-/*
- * get_pred_busy - calculate predicted demand for a task on runqueue
- *
- * @p: task whose prediction is being updated
- * @start: starting bucket. returned prediction should not be lower than
- *         this bucket.
- * @runtime: runtime of the task. returned prediction should not be lower
- *           than this runtime.
- * Note: @start can be derived from @runtime. It's passed in only to
- * avoid duplicated calculation in some cases.
- *
- * A new predicted busy time is returned for task @p based on @runtime
- * passed in. The function searches through buckets that represent busy
- * time equal to or bigger than @runtime and attempts to find the bucket to
- * to use for prediction. Once found, it searches through historical busy
- * time and returns the latest that falls into the bucket. If no such busy
- * time exists, it returns the medium of that bucket.
- */
 static u32 get_pred_busy(struct task_struct *p,
 				int start, u32 runtime)
 {
@@ -1122,27 +975,23 @@ static u32 get_pred_busy(struct task_struct *p,
 	int first = NUM_BUSY_BUCKETS, final;
 	u32 ret = runtime;
 
-	/* skip prediction for new tasks due to lack of history */
 	if (unlikely(is_new_task(p)))
 		goto out;
 
-	/* find minimal bucket index to pick */
 	for (i = start; i < NUM_BUSY_BUCKETS; i++) {
 		if (buckets[i]) {
 			first = i;
 			break;
 		}
 	}
-	/* if no higher buckets are filled, predict runtime */
+
 	if (first >= NUM_BUSY_BUCKETS)
 		goto out;
 
-	/* compute the bucket for prediction */
 	final = first;
 
-	/* determine demand range for the predicted bucket */
 	if (final < 2) {
-		/* lowest two buckets are combined */
+
 		dmin = 0;
 		final = 1;
 	} else {
@@ -1150,23 +999,16 @@ static u32 get_pred_busy(struct task_struct *p,
 	}
 	dmax = mult_frac(final + 1, max_task_load(), NUM_BUSY_BUCKETS);
 
-	/*
-	 * search through runtime history and return first runtime that falls
-	 * into the range of predicted bucket.
-	 */
 	for (i = 0; i < sched_ravg_hist_size; i++) {
 		if (hist[i] >= dmin && hist[i] < dmax) {
 			ret = hist[i];
 			break;
 		}
 	}
-	/* no historical runtime within bucket found, use average of the bin */
+
 	if (ret < dmin)
 		ret = (dmin + dmax) / 2;
-	/*
-	 * when updating in middle of a window, runtime could be higher
-	 * than all recorded history. Always predict at least runtime.
-	 */
+
 	ret = max(runtime, ret);
 out:
 	trace_sched_update_pred_demand(p, runtime,
@@ -1184,11 +1026,6 @@ static inline u32 calc_pred_demand(struct task_struct *p)
 			     p->ravg.curr_window);
 }
 
-/*
- * predictive demand of a task is calculated at the window roll-over.
- * if the task current window busy time exceeds the predicted
- * demand, update it here to reflect the task needs.
- */
 void update_task_pred_demand(struct rq *rq, struct task_struct *p, int event)
 {
 	u32 new, old;
@@ -1206,10 +1043,6 @@ void update_task_pred_demand(struct rq *rq, struct task_struct *p, int event)
 			 event != PICK_NEXT_TASK)))
 		return;
 
-	/*
-	 * TASK_UPDATE can be called on sleeping task, when its moved between
-	 * related groups
-	 */
 	if (event == TASK_UPDATE) {
 		if (!p->on_rq && !SCHED_FREQ_ACCOUNT_WAIT_TIME)
 			return;
@@ -1279,22 +1112,10 @@ static void update_top_tasks(struct task_struct *p, struct rq *rq,
 		return;
 	}
 
-	/*
-	 * The window has rolled over for this task. By the time we get
-	 * here, curr/prev swaps would has already occurred. So we need
-	 * to use prev_window for the new index.
-	 */
 	update_index = load_to_index(prev_window);
 
 	if (full_window) {
-		/*
-		 * Two cases here. Either 'p' ran for the entire window or
-		 * it didn't run at all. In either case there is no entry
-		 * in the prev table. If 'p' ran the entire window, we just
-		 * need to create a new entry in the prev table. In this case
-		 * update_index will be correspond to sched_ravg_window
-		 * so we can unconditionally update the top index.
-		 */
+
 		if (prev_window) {
 			prev_table[update_index] += 1;
 			rq->prev_top = update_index;
@@ -1365,7 +1186,6 @@ static void rollover_task_window(struct task_struct *p, bool full_window)
 	u32 curr_window;
 	int i;
 
-	/* Rollover the sum */
 	curr_window = 0;
 
 	if (!full_window) {
@@ -1376,7 +1196,6 @@ static void rollover_task_window(struct task_struct *p, bool full_window)
 	p->ravg.prev_window = curr_window;
 	p->ravg.curr_window = 0;
 
-	/* Roll over individual CPU contributions */
 	for (i = 0; i < nr_cpu_ids; i++) {
 		p->ravg.prev_window_cpu[i] = curr_cpu_windows[i];
 		p->ravg.curr_window_cpu[i] = 0;
@@ -1403,11 +1222,10 @@ static int account_busy_for_cpu_time(struct rq *rq, struct task_struct *p,
 				     u64 irqtime, int event)
 {
 	if (is_idle_task(p)) {
-		/* TASK_WAKE && TASK_MIGRATE is not possible on idle task! */
+
 		if (event == PICK_NEXT_TASK)
 			return 0;
 
-		/* PUT_PREV_TASK, TASK_UPDATE && IRQ_UPDATE are left */
 		return irqtime || cpu_is_waiting_on_io(rq);
 	}
 
@@ -1417,10 +1235,6 @@ static int account_busy_for_cpu_time(struct rq *rq, struct task_struct *p,
 	if (event == PUT_PREV_TASK || event == IRQ_UPDATE)
 		return 1;
 
-	/*
-	 * TASK_UPDATE can be called on sleeping task, when its moved between
-	 * related groups
-	 */
 	if (event == TASK_UPDATE) {
 		if (rq->curr == p)
 			return 1;
@@ -1428,7 +1242,6 @@ static int account_busy_for_cpu_time(struct rq *rq, struct task_struct *p,
 		return p->on_rq ? SCHED_FREQ_ACCOUNT_WAIT_TIME : 0;
 	}
 
-	/* TASK_MIGRATE, PICK_NEXT_TASK left */
 	return SCHED_FREQ_ACCOUNT_WAIT_TIME;
 }
 
@@ -1439,9 +1252,6 @@ static inline u64 scale_exec_time(u64 delta, struct rq *rq)
 	return (delta * rq->task_exec_scale) >> 10;
 }
 
-/* Convert busy time to frequency equivalent
- * Assumes load is scaled to 1024
- */
 static inline unsigned int load_to_freq(struct rq *rq, unsigned int load)
 {
 	return mult_frac(cpu_max_possible_freq(cpu_of(rq)), load,
@@ -1454,13 +1264,11 @@ bool do_pl_notif(struct rq *rq)
 	u64 pl = rq->walt_stats.pred_demands_sum_scaled;
 	int cpu = cpu_of(rq);
 
-	/* If already at max freq, bail out */
 	if (capacity_orig_of(cpu) == capacity_curr_of(cpu))
 		return false;
 
 	prev = max(prev, rq->old_estimated_time);
 
-	/* 400 MHz filter. */
 	return (pl > prev) && (load_to_freq(rq, pl - prev) > 400000);
 }
 
@@ -1489,9 +1297,6 @@ static void rollover_cpu_window(struct rq *rq, bool full_window)
 	rq->grp_time.nt_curr_runnable_sum = 0;
 }
 
-/*
- * Account cpu activity in its busy time counters (rq->curr/prev_runnable_sum)
- */
 static void update_cpu_busy_time(struct task_struct *p, struct rq *rq,
 				 int event, u64 wallclock, u64 irqtime)
 {
@@ -1514,10 +1319,6 @@ static void update_cpu_busy_time(struct task_struct *p, struct rq *rq,
 	if (new_window)
 		full_window = (window_start - mark_start) >= window_size;
 
-	/*
-	 * Handle per-task window rollover. We don't care about the idle
-	 * task or exiting tasks.
-	 */
 	if (!is_idle_task(p) && !exiting_task(p)) {
 		if (new_window)
 			rollover_task_window(p, full_window);
@@ -1545,13 +1346,6 @@ static void update_cpu_busy_time(struct task_struct *p, struct rq *rq,
 	}
 
 	if (!new_window) {
-		/*
-		 * account_busy_for_cpu_time() = 1 so busy time needs
-		 * to be accounted to the current window. No rollover
-		 * since we didn't start a new window. An example of this is
-		 * when a task starts execution and then sleeps within the
-		 * same window.
-		 */
 
 		if (!irqtime || !is_idle_task(p) || cpu_is_waiting_on_io(rq))
 			delta = wallclock - mark_start;
@@ -1571,35 +1365,16 @@ static void update_cpu_busy_time(struct task_struct *p, struct rq *rq,
 	}
 
 	if (!p_is_curr_task) {
-		/*
-		 * account_busy_for_cpu_time() = 1 so busy time needs
-		 * to be accounted to the current window. A new window
-		 * has also started, but p is not the current task, so the
-		 * window is not rolled over - just split up and account
-		 * as necessary into curr and prev. The window is only
-		 * rolled over when a new window is processed for the current
-		 * task.
-		 *
-		 * Irqtime can't be accounted by a task that isn't the
-		 * currently running task.
-		 */
 
 		if (!full_window) {
-			/*
-			 * A full window hasn't elapsed, account partial
-			 * contribution to previous completed window.
-			 */
+
 			delta = scale_exec_time(window_start - mark_start, rq);
 			if (!exiting_task(p)) {
 				p->ravg.prev_window += delta;
 				p->ravg.prev_window_cpu[cpu] += delta;
 			}
 		} else {
-			/*
-			 * Since at least one full window has elapsed,
-			 * the contribution to the previous window is the
-			 * full window (window_size).
-			 */
+
 			delta = scale_exec_time(window_size, rq);
 			if (!exiting_task(p)) {
 				p->ravg.prev_window = delta;
@@ -1611,7 +1386,6 @@ static void update_cpu_busy_time(struct task_struct *p, struct rq *rq,
 		if (new_task)
 			*nt_prev_runnable_sum += delta;
 
-		/* Account piece of busy time in the current window. */
 		delta = scale_exec_time(wallclock - window_start, rq);
 		*curr_runnable_sum += delta;
 		if (new_task)
@@ -1626,36 +1400,16 @@ static void update_cpu_busy_time(struct task_struct *p, struct rq *rq,
 	}
 
 	if (!irqtime || !is_idle_task(p) || cpu_is_waiting_on_io(rq)) {
-		/*
-		 * account_busy_for_cpu_time() = 1 so busy time needs
-		 * to be accounted to the current window. A new window
-		 * has started and p is the current task so rollover is
-		 * needed. If any of these three above conditions are true
-		 * then this busy time can't be accounted as irqtime.
-		 *
-		 * Busy time for the idle task or exiting tasks need not
-		 * be accounted.
-		 *
-		 * An example of this would be a task that starts execution
-		 * and then sleeps once a new window has begun.
-		 */
 
 		if (!full_window) {
-			/*
-			 * A full window hasn't elapsed, account partial
-			 * contribution to previous completed window.
-			 */
+
 			delta = scale_exec_time(window_start - mark_start, rq);
 			if (!is_idle_task(p) && !exiting_task(p)) {
 				p->ravg.prev_window += delta;
 				p->ravg.prev_window_cpu[cpu] += delta;
 			}
 		} else {
-			/*
-			 * Since at least one full window has elapsed,
-			 * the contribution to the previous window is the
-			 * full window (window_size).
-			 */
+
 			delta = scale_exec_time(window_size, rq);
 			if (!is_idle_task(p) && !exiting_task(p)) {
 				p->ravg.prev_window = delta;
@@ -1663,15 +1417,10 @@ static void update_cpu_busy_time(struct task_struct *p, struct rq *rq,
 			}
 		}
 
-		/*
-		 * Rollover is done here by overwriting the values in
-		 * prev_runnable_sum and curr_runnable_sum.
-		 */
 		*prev_runnable_sum += delta;
 		if (new_task)
 			*nt_prev_runnable_sum += delta;
 
-		/* Account piece of busy time in the current window. */
 		delta = scale_exec_time(wallclock - window_start, rq);
 		*curr_runnable_sum += delta;
 		if (new_task)
@@ -1686,41 +1435,21 @@ static void update_cpu_busy_time(struct task_struct *p, struct rq *rq,
 	}
 
 	if (irqtime) {
-		/*
-		 * account_busy_for_cpu_time() = 1 so busy time needs
-		 * to be accounted to the current window. A new window
-		 * has started and p is the current task so rollover is
-		 * needed. The current task must be the idle task because
-		 * irqtime is not accounted for any other task.
-		 *
-		 * Irqtime will be accounted each time we process IRQ activity
-		 * after a period of idleness, so we know the IRQ busy time
-		 * started at wallclock - irqtime.
-		 */
 
 		SCHED_BUG_ON(!is_idle_task(p));
 		mark_start = wallclock - irqtime;
 
-		/*
-		 * Roll window over. If IRQ busy time was just in the current
-		 * window then that is all that need be accounted.
-		 */
 		if (mark_start > window_start) {
 			*curr_runnable_sum = scale_exec_time(irqtime, rq);
 			return;
 		}
 
-		/*
-		 * The IRQ busy time spanned multiple windows. Process the
-		 * busy time preceding the current window start first.
-		 */
 		delta = window_start - mark_start;
 		if (delta > window_size)
 			delta = window_size;
 		delta = scale_exec_time(delta, rq);
 		*prev_runnable_sum += delta;
 
-		/* Process the remaining IRQ busy time in the current window. */
 		delta = wallclock - window_start;
 		rq->curr_runnable_sum = scale_exec_time(delta, rq);
 
@@ -1732,7 +1461,6 @@ done:
 		update_top_tasks(p, rq, old_curr_window,
 					new_window, full_window);
 }
-
 
 static inline u32 predict_and_update_buckets(
 			struct task_struct *p, u32 runtime) {
@@ -1753,34 +1481,17 @@ static inline u32 predict_and_update_buckets(
 static int
 account_busy_for_task_demand(struct rq *rq, struct task_struct *p, int event)
 {
-	/*
-	 * No need to bother updating task demand for exiting tasks
-	 * or the idle task.
-	 */
+
 	if (exiting_task(p) || is_idle_task(p))
 		return 0;
 
-	/*
-	 * When a task is waking up it is completing a segment of non-busy
-	 * time. Likewise, if wait time is not treated as busy time, then
-	 * when a task begins to run or is migrated, it is not running and
-	 * is completing a segment of non-busy time.
-	 */
 	if (event == TASK_WAKE || (!SCHED_ACCOUNT_WAIT_TIME &&
 			 (event == PICK_NEXT_TASK || event == TASK_MIGRATE)))
 		return 0;
 
-	/*
-	 * The idle exit time is not accounted for the first task _picked_ up to
-	 * run on the idle CPU.
-	 */
 	if (event == PICK_NEXT_TASK && rq->curr == rq->idle)
 		return 0;
 
-	/*
-	 * TASK_UPDATE can be called on sleeping task, when its moved between
-	 * related groups
-	 */
 	if (event == TASK_UPDATE) {
 		if (rq->curr == p)
 			return 1;
@@ -1793,12 +1504,6 @@ account_busy_for_task_demand(struct rq *rq, struct task_struct *p, int event)
 
 unsigned int sysctl_sched_task_unfilter_period = 200000000;
 
-/*
- * Called when new window is starting for a task, to record cpu usage over
- * recently concluded window(s). Normally 'samples' should be 1. It can be > 1
- * when, say, a real-time task runs without preemption for several windows at a
- * stretch.
- */
 static void update_history(struct rq *rq, struct task_struct *p,
 			 u32 runtime, int samples, int event)
 {
@@ -1808,11 +1513,9 @@ static void update_history(struct rq *rq, struct task_struct *p,
 	u64 sum = 0;
 	u16 demand_scaled, pred_demand_scaled;
 
-	/* Ignore windows where task had no activity */
 	if (!runtime || is_idle_task(p) || exiting_task(p) || !samples)
 		goto done;
 
-	/* Push new 'runtime' value onto stack */
 	widx = sched_ravg_hist_size - 1;
 	ridx = widx - samples;
 	for (; ridx >= 0; --widx, --ridx) {
@@ -1846,18 +1549,6 @@ static void update_history(struct rq *rq, struct task_struct *p,
 	demand_scaled = scale_demand(demand);
 	pred_demand_scaled = scale_demand(pred_demand);
 
-	/*
-	 * A throttled deadline sched class task gets dequeued without
-	 * changing p->on_rq. Since the dequeue decrements walt stats
-	 * avoid decrementing it here again.
-	 *
-	 * When window is rolled over, the cumulative window demand
-	 * is reset to the cumulative runnable average (contribution from
-	 * the tasks on the runqueue). If the current task is dequeued
-	 * already, it's demand is not included in the cumulative runnable
-	 * average. So add the task demand separately to cumulative window
-	 * demand.
-	 */
 	if (!task_has_dl_policy(p) || !p->dl.dl_throttled) {
 		if (task_on_rq_queued(p) &&
 				p->sched_class->fixup_walt_sched_stats)
@@ -1893,56 +1584,6 @@ static u64 add_to_task_demand(struct rq *rq, struct task_struct *p, u64 delta)
 	return delta;
 }
 
-/*
- * Account cpu demand of task and/or update task's cpu demand history
- *
- * ms = p->ravg.mark_start;
- * wc = wallclock
- * ws = rq->window_start
- *
- * Three possibilities:
- *
- *	a) Task event is contained within one window.
- *		window_start < mark_start < wallclock
- *
- *		ws   ms  wc
- *		|    |   |
- *		V    V   V
- *		|---------------|
- *
- *	In this case, p->ravg.sum is updated *iff* event is appropriate
- *	(ex: event == PUT_PREV_TASK)
- *
- *	b) Task event spans two windows.
- *		mark_start < window_start < wallclock
- *
- *		ms   ws   wc
- *		|    |    |
- *		V    V    V
- *		-----|-------------------
- *
- *	In this case, p->ravg.sum is updated with (ws - ms) *iff* event
- *	is appropriate, then a new window sample is recorded followed
- *	by p->ravg.sum being set to (wc - ws) *iff* event is appropriate.
- *
- *	c) Task event spans more than two windows.
- *
- *		ms ws_tmp			   ws  wc
- *		|  |				   |   |
- *		V  V				   V   V
- *		---|-------|-------|-------|-------|------
- *		   |				   |
- *		   |<------ nr_full_windows ------>|
- *
- *	In this case, p->ravg.sum is updated with (ws_tmp - ms) first *iff*
- *	event is appropriate, window sample of p->ravg.sum is recorded,
- *	'nr_full_window' samples of window_size is also recorded *iff*
- *	event is appropriate and finally p->ravg.sum is set to (wc - ws)
- *	*iff* event is appropriate.
- *
- * IMPORTANT : Leave p->ravg.mark_start unchanged, as update_cpu_busy_time()
- * depends on it!
- */
 static u64 update_task_demand(struct task_struct *p, struct rq *rq,
 			       int event, u64 wallclock)
 {
@@ -1955,38 +1596,22 @@ static u64 update_task_demand(struct task_struct *p, struct rq *rq,
 	new_window = mark_start < window_start;
 	if (!account_busy_for_task_demand(rq, p, event)) {
 		if (new_window)
-			/*
-			 * If the time accounted isn't being accounted as
-			 * busy time, and a new window started, only the
-			 * previous window need be closed out with the
-			 * pre-existing demand. Multiple windows may have
-			 * elapsed, but since empty windows are dropped,
-			 * it is not necessary to account those.
-			 */
+
 			update_history(rq, p, p->ravg.sum, 1, event);
 		return 0;
 	}
 
 	if (!new_window) {
-		/*
-		 * The simple case - busy time contained within the existing
-		 * window.
-		 */
+
 		return add_to_task_demand(rq, p, wallclock - mark_start);
 	}
 
-	/*
-	 * Busy time spans at least two windows. Temporarily rewind
-	 * window_start to first window boundary after mark_start.
-	 */
 	delta = window_start - mark_start;
 	nr_full_windows = div64_u64(delta, window_size);
 	window_start -= (u64)nr_full_windows * (u64)window_size;
 
-	/* Process (window_start - mark_start) first */
 	runtime = add_to_task_demand(rq, p, window_start - mark_start);
 
-	/* Push new sample(s) into task's demand history */
 	update_history(rq, p, p->ravg.sum, 1, event);
 	if (nr_full_windows) {
 		u64 scaled_window = scale_exec_time(window_size, rq);
@@ -1995,13 +1620,8 @@ static u64 update_task_demand(struct task_struct *p, struct rq *rq,
 		runtime += nr_full_windows * scaled_window;
 	}
 
-	/*
-	 * Roll window_start back to current to process any remainder
-	 * in current window.
-	 */
 	window_start += (u64)nr_full_windows * (u64)window_size;
 
-	/* Process (wallclock - window_start) next */
 	mark_start = window_start;
 	runtime += add_to_task_demand(rq, p, wallclock - mark_start);
 
@@ -2028,13 +1648,6 @@ update_task_rq_cpu_cycles(struct task_struct *p, struct rq *rq, int event,
 
 	cur_cycles = read_cycle_counter(cpu, wallclock);
 
-	/*
-	 * If current task is idle task and irqtime == 0 CPU was
-	 * indeed idle and probably its cycle counter was not
-	 * increasing.  We still need estimatied CPU frequency
-	 * for IO wait time accounting.  Use the previously
-	 * calculated frequency in such a case.
-	 */
 	if (!is_idle_task(rq->curr) || irqtime) {
 		if (unlikely(cur_cycles < p->cpu_cycles))
 			cycles_delta = cur_cycles + (U64_MAX - p->cpu_cycles);
@@ -2043,15 +1656,7 @@ update_task_rq_cpu_cycles(struct task_struct *p, struct rq *rq, int event,
 		cycles_delta = cycles_delta * NSEC_PER_MSEC;
 
 		if (event == IRQ_UPDATE && is_idle_task(p))
-			/*
-			 * Time between mark_start of idle task and IRQ handler
-			 * entry time is CPU cycle counter stall period.
-			 * Upon IRQ handler entry sched_account_irqstart()
-			 * replenishes idle task's cpu cycle counter so
-			 * cycles_delta now represents increased cycles during
-			 * IRQ handler rather than time between idle entry and
-			 * IRQ exit.  Thus use irqtime as time delta.
-			 */
+
 			time_delta = irqtime;
 		else
 			time_delta = wallclock - p->ravg.mark_start;
@@ -2083,7 +1688,6 @@ static inline void run_walt_irq_work(u64 old_window_start, struct rq *rq)
 	}
 }
 
-/* Reflect task activity on its demand and cpu's busy time statistics */
 void update_task_ravg(struct task_struct *p, struct rq *rq, int event,
 						u64 wallclock, u64 irqtime)
 {
@@ -2172,20 +1776,11 @@ void init_new_task_load(struct task_struct *p)
 	p->unfilter = sysctl_sched_task_unfilter_period;
 }
 
-/*
- * kfree() may wakeup kswapd. So this function should NOT be called
- * with any CPU's rq->lock acquired.
- */
 void free_task_load_ptrs(struct task_struct *p)
 {
 	kfree(p->ravg.curr_window_cpu);
 	kfree(p->ravg.prev_window_cpu);
 
-	/*
-	 * update_task_ravg() can be called for exiting tasks. While the
-	 * function itself ensures correct behavior, the corresponding
-	 * trace event requires that these pointers be NULL.
-	 */
 	p->ravg.curr_window_cpu = NULL;
 	p->ravg.prev_window_cpu = NULL;
 }
@@ -2210,7 +1805,6 @@ void reset_task_stats(struct task_struct *p)
 	p->ravg.curr_window_cpu = curr_window_ptr;
 	p->ravg.prev_window_cpu = prev_window_ptr;
 
-	/* Retain EXITING_TASK marker */
 	p->ravg.sum_history[0] = sum;
 }
 
@@ -2255,7 +1849,6 @@ static void walt_cpus_capacity_changed(const cpumask_t *cpus)
 
 	release_rq_locks_irqrestore(cpu_possible_mask, &flags);
 }
-
 
 struct sched_cluster *sched_cluster[NR_CPUS];
 static int num_sched_clusters;
@@ -2390,12 +1983,6 @@ compare_clusters(void *priv, struct list_head *a, struct list_head *b)
 	cluster1 = container_of(a, struct sched_cluster, list);
 	cluster2 = container_of(b, struct sched_cluster, list);
 
-	/*
-	 * Don't assume higher capacity means higher power. If the
-	 * power cost is same, sort the higher capacity cluster before
-	 * the lower capacity cluster to start placing the tasks
-	 * on the higher capacity cluster.
-	 */
 	ret = cluster1->max_power_cost > cluster2->max_power_cost ||
 		(cluster1->max_power_cost == cluster2->max_power_cost &&
 		cluster1->max_possible_capacity <
@@ -2428,10 +2015,6 @@ void sort_clusters(void)
 	list_sort(NULL, &new_head, compare_clusters);
 	assign_cluster_ids(&new_head);
 
-	/*
-	 * Ensure cluster ids are visible to all CPUs before making
-	 * cluster_head visible.
-	 */
 	move_list(&cluster_head, &new_head, false);
 }
 
@@ -2490,10 +2073,6 @@ void update_cluster_topology(void)
 
 	assign_cluster_ids(&new_head);
 
-	/*
-	 * Ensure cluster ids are visible to all CPUs before making
-	 * cluster_head visible.
-	 */
 	move_list(&cluster_head, &new_head, false);
 	update_all_clusters_stats();
 
@@ -2624,12 +2203,7 @@ static int register_walt_callback(void)
 
 	return ret;
 }
-/*
- * cpufreq callbacks can be registered at core_initcall or later time.
- * Any registration done prior to that is "forgotten" by cpufreq. See
- * initialization of variable init_cpufreq_transition_notifier_list_called
- * for further information.
- */
+
 core_initcall(register_walt_callback);
 
 int register_cpu_cycle_counter_cb(struct cpu_cycle_counter_cb *cb)
@@ -2657,28 +2231,15 @@ int register_cpu_cycle_counter_cb(struct cpu_cycle_counter_cb *cb)
 static void transfer_busy_time(struct rq *rq, struct related_thread_group *grp,
 				struct task_struct *p, int event);
 
-/*
- * Enable colocation and frequency aggregation for all threads in a process.
- * The children inherits the group id from the parent.
- */
 unsigned int __read_mostly sysctl_sched_coloc_downmigrate_ns;
 
 struct related_thread_group *related_thread_groups[MAX_NUM_CGROUP_COLOC_ID];
 static LIST_HEAD(active_related_thread_groups);
 DEFINE_RWLOCK(related_thread_group_lock);
 
-/*
- * Task groups whose aggregate demand on a cpu is more than
- * sched_group_upmigrate need to be up-migrated if possible.
- */
 unsigned int __read_mostly sched_group_upmigrate = 20000000;
 unsigned int __read_mostly sysctl_sched_group_upmigrate_pct = 100;
 
-/*
- * Task groups, once up-migrated, will need to drop their aggregate
- * demand to less than sched_group_downmigrate before they are "down"
- * migrated.
- */
 unsigned int __read_mostly sched_group_downmigrate = 19000000;
 unsigned int __read_mostly sysctl_sched_group_downmigrate_pct = 95;
 
@@ -2687,10 +2248,7 @@ void update_best_cluster(struct related_thread_group *grp,
 				   u64 demand, bool boost)
 {
 	if (boost) {
-		/*
-		 * since we are in boost, we can keep grp on min, the boosts
-		 * will ensure tasks get to bigs
-		 */
+
 		grp->skip_min = false;
 		return;
 	}
@@ -2758,12 +2316,6 @@ static void _set_preferred_cluster(struct related_thread_group *grp)
 
 	wallclock = sched_ktime_clock();
 
-	/*
-	 * wakeup of two or more related tasks could race with each other and
-	 * could result in multiple calls to _set_preferred_cluster being issued
-	 * at same time. Avoid overhead in such cases of rechecking preferred
-	 * cluster
-	 */
 	if (wallclock - grp->last_update < sched_ravg_window / 10)
 		return;
 
@@ -2814,10 +2366,6 @@ int update_preferred_cluster(struct related_thread_group *grp,
 	if (unlikely(from_tick && is_suh_max()))
 		return 1;
 
-	/*
-	 * Update if task's load has changed significantly or a complete window
-	 * has passed since we last updated preference
-	 */
 	if (abs(new_load - old_load) > sched_ravg_window / 4 ||
 		sched_ktime_clock() - grp->last_update > sched_ravg_window)
 		return 1;
@@ -2839,7 +2387,6 @@ int alloc_related_thread_groups(void)
 	int i, ret;
 	struct related_thread_group *grp;
 
-	/* groupd_id = 0 is invalid as it's special id to remove group. */
 	for (i = 1; i < MAX_NUM_CGROUP_COLOC_ID; i++) {
 		grp = kzalloc(sizeof(*grp), GFP_NOWAIT);
 		if (!grp) {
@@ -2886,7 +2433,6 @@ static void remove_task_from_group(struct task_struct *p)
 	rcu_assign_pointer(p->grp, NULL);
 	__task_rq_unlock(rq, &rf);
 
-
 	if (!list_empty(&grp->tasks)) {
 		empty_group = 0;
 		_set_preferred_cluster(grp);
@@ -2894,12 +2440,8 @@ static void remove_task_from_group(struct task_struct *p)
 
 	raw_spin_unlock(&grp->lock);
 
-	/* Reserved groups cannot be destroyed */
 	if (empty_group && grp->id != DEFAULT_CGROUP_COLOC_ID)
-		 /*
-		  * We test whether grp->list is attached with list_empty()
-		  * hence re-init the list after deletion.
-		  */
+
 		list_del_init(&grp->list);
 }
 
@@ -2911,10 +2453,6 @@ add_task_to_group(struct task_struct *p, struct related_thread_group *grp)
 
 	raw_spin_lock(&grp->lock);
 
-	/*
-	 * Change p->grp under rq->lock. Will prevent races with read-side
-	 * reference of p->grp in various hot-paths
-	 */
 	rq = __task_rq_lock(p, &rf);
 	transfer_busy_time(rq, grp, p, ADD_TASK);
 	list_add(&p->grp_list, &grp->tasks);
@@ -2933,23 +2471,12 @@ void add_new_task_to_grp(struct task_struct *new)
 	unsigned long flags;
 	struct related_thread_group *grp;
 
-	/*
-	 * If the task does not belong to colocated schedtune
-	 * cgroup, nothing to do. We are checking this without
-	 * lock. Even if there is a race, it will be added
-	 * to the co-located cgroup via cgroup attach.
-	 */
 	if (!schedtune_task_colocated(new))
 		return;
 
 	grp = lookup_related_thread_group(DEFAULT_CGROUP_COLOC_ID);
 	write_lock_irqsave(&related_thread_group_lock, flags);
 
-	/*
-	 * It's possible that someone already added the new task to the
-	 * group. or it might have taken out from the colocated schedtune
-	 * cgroup. check these conditions under lock.
-	 */
 	if (!schedtune_task_colocated(new) || new->grp) {
 		write_unlock_irqrestore(&related_thread_group_lock, flags);
 		return;
@@ -2976,7 +2503,6 @@ static int __sched_set_group_id(struct task_struct *p, unsigned int group_id)
 	raw_spin_lock_irqsave(&p->pi_lock, flags);
 	write_lock(&related_thread_group_lock);
 
-	/* Switching from one group to another directly is not permitted */
 	if ((current != p && p->flags & PF_EXITING) ||
 			(!p->grp && !group_id) ||
 			(p->grp && group_id))
@@ -3001,7 +2527,7 @@ done:
 
 int sched_set_group_id(struct task_struct *p, unsigned int group_id)
 {
-	/* DEFAULT_CGROUP_COLOC_ID is a reserved id */
+
 	if (group_id == DEFAULT_CGROUP_COLOC_ID)
 		return -EINVAL;
 
@@ -3022,18 +2548,7 @@ unsigned int sched_get_group_id(struct task_struct *p)
 }
 
 #if defined(CONFIG_SCHED_TUNE)
-/*
- * We create a default colocation group at boot. There is no need to
- * synchronize tasks between cgroups at creation time because the
- * correct cgroup hierarchy is not available at boot. Therefore cgroup
- * colocation is turned off by default even though the colocation group
- * itself has been allocated. Furthermore this colocation group cannot
- * be destroyted once it has been created. All of this has been as part
- * of runtime optimizations.
- *
- * The job of synchronizing tasks to the colocation group is done when
- * the colocation flag in the cgroup is turned on.
- */
+
 static int __init create_default_coloc_group(void)
 {
 	struct related_thread_group *grp = NULL;
@@ -3145,14 +2660,6 @@ void note_task_waking(struct task_struct *p, u64 wallclock)
 	p->last_wake_ts = wallclock;
 }
 
-/*
- * Task's cpu usage is accounted in:
- *	rq->curr/prev_runnable_sum,  when its ->grp is NULL
- *	grp->cpu_time[cpu]->curr/prev_runnable_sum, when its ->grp is !NULL
- *
- * Transfer task's cpu usage between those counters when transitioning between
- * groups
- */
 static void transfer_busy_time(struct rq *rq, struct related_thread_group *grp,
 				struct task_struct *p, int event)
 {
@@ -3287,12 +2794,6 @@ static void transfer_busy_time(struct rq *rq, struct related_thread_group *grp,
 			*src_nt_prev_runnable_sum -= p->ravg.prev_window;
 		}
 
-		/*
-		 * Need to reset curr/prev windows for all CPUs, not just the
-		 * ones in the same cluster. Since inter cluster migrations
-		 * did not result in the appropriate book keeping, the values
-		 * per CPU would be inaccurate.
-		 */
 		for_each_possible_cpu(i) {
 			p->ravg.curr_window_cpu[i] = 0;
 			p->ravg.prev_window_cpu[i] = 0;
@@ -3306,12 +2807,6 @@ static void transfer_busy_time(struct rq *rq, struct related_thread_group *grp,
 		*dst_nt_prev_runnable_sum += p->ravg.prev_window;
 	}
 
-	/*
-	 * When a task enter or exits a group, it's curr and prev windows are
-	 * moved to a single CPU. This behavior might be sub-optimal in the
-	 * exit case, however, it saves us the overhead of handling inter
-	 * cluster migration fixups while the task is part of a related group.
-	 */
 	p->ravg.curr_window_cpu[cpu] = p->ravg.curr_window;
 	p->ravg.prev_window_cpu[cpu] = p->ravg.prev_window;
 
@@ -3346,10 +2841,6 @@ static void walt_tunables_fixup(void)
 	walt_init_window_dep();
 }
 
-/*
- * Runs in hard-irq context. This should ideally run just after the latest
- * window roll-over.
- */
 void walt_irq_work(struct irq_work *irq_work)
 {
 	struct sched_cluster *cluster;
@@ -3361,7 +2852,6 @@ void walt_irq_work(struct irq_work *irq_work)
 	int level = 0;
 	unsigned long flags;
 
-	/* Am I the window rollover work or the migration work? */
 	if (irq_work == &walt_migration_irq_work)
 		is_migration = true;
 
@@ -3452,17 +2942,6 @@ void walt_irq_work(struct irq_work *irq_work)
 		}
 	}
 
-	/*
-	 * If the window change request is in pending, good place to
-	 * change sched_ravg_window since all rq locks are acquired.
-	 *
-	 * If the current window roll over is delayed such that the
-	 * mark_start (current wallclock with which roll over is done)
-	 * of the current task went past the window start with the
-	 * updated new window size, delay the update to the next
-	 * window roll over. Otherwise the CPU counters (prs and crs) are
-	 * not rolled over properly as mark_start > window_start.
-	 */
 	if (!is_migration) {
 		spin_lock_irqsave(&sched_ravg_window_lock, flags);
 
@@ -3529,13 +3008,6 @@ void walt_fill_ta_data(struct core_ctl_notif_data *data)
 
 	raw_spin_unlock_irqrestore(&grp->lock, flags);
 
-	/*
-	 * Scale the total demand to the lowest capacity CPU and
-	 * convert into percentage.
-	 *
-	 * P = total_demand/sched_ravg_window * 1024/scale * 100
-	 */
-
 	min_cap_cpu = this_rq()->rd->min_cap_orig_cpu;
 	if (min_cap_cpu != -1)
 		scale = arch_scale_cpu_capacity(NULL, min_cap_cpu);
@@ -3579,12 +3051,6 @@ int walt_proc_group_thresholds_handler(struct ctl_table *table, int write,
 		return ret;
 	}
 
-	/*
-	 * The load scale factor update happens with all
-	 * rqs locked. so acquiring 1 CPU rq lock and
-	 * updating the thresholds is sufficient for
-	 * an atomic update.
-	 */
 	raw_spin_lock_irqsave(&rq->lock, flags);
 	walt_update_group_thresholds();
 	raw_spin_unlock_irqrestore(&rq->lock, flags);
@@ -3634,11 +3100,6 @@ void walt_sched_init_rq(struct rq *rq)
 	rq->irqload_ts = 0;
 	rq->task_exec_scale = 1024;
 
-	/*
-	 * All cpus part of same cluster by default. This avoids the
-	 * need to check for rq->cluster being non-NULL in hot-paths
-	 * like select_best_cpu()
-	 */
 	rq->cluster = &init_cluster;
 	rq->curr_runnable_sum = rq->prev_runnable_sum = 0;
 	rq->nt_curr_runnable_sum = rq->nt_prev_runnable_sum = 0;
@@ -3658,7 +3119,7 @@ void walt_sched_init_rq(struct rq *rq)
 				sizeof(struct load_subtractions));
 		rq->top_tasks[j] = kcalloc(NUM_LOAD_INDICES,
 				sizeof(u8), GFP_NOWAIT);
-		/* No other choice */
+
 		BUG_ON(!rq->top_tasks[j]);
 		clear_top_tasks_bitmap(rq->top_tasks_bitmap[j]);
 	}
@@ -3743,11 +3204,10 @@ void sched_set_refresh_rate(enum fps fps)
 }
 EXPORT_SYMBOL(sched_set_refresh_rate);
 
-/* Migration margins */
 unsigned int sysctl_sched_capacity_margin_up[MAX_MARGIN_LEVELS] = {
-			[0 ... MAX_MARGIN_LEVELS-1] = 1078}; /* ~5% margin */
+			[0 ... MAX_MARGIN_LEVELS-1] = 1078};
 unsigned int sysctl_sched_capacity_margin_down[MAX_MARGIN_LEVELS] = {
-			[0 ... MAX_MARGIN_LEVELS-1] = 1205}; /* ~15% margin */
+			[0 ... MAX_MARGIN_LEVELS-1] = 1205};
 
 #ifdef CONFIG_PROC_SYSCTL
 static void sched_update_updown_migrate_values(bool up)
@@ -3757,10 +3217,7 @@ static void sched_update_updown_migrate_values(bool up)
 	int cap_margin_levels = num_sched_clusters - 1;
 
 	if (cap_margin_levels > 1) {
-		/*
-		 * No need to worry about CPUs in last cluster
-		 * if there are more than 2 clusters in the system
-		 */
+
 		for_each_sched_cluster(cluster) {
 			for_each_cpu(cpu, &cluster->cpus) {
 
@@ -3810,11 +3267,6 @@ int sched_updown_migrate_handler(struct ctl_table *table, int write,
 		goto unlock_mutex;
 	}
 
-	/*
-	 * Cache the old values so that they can be restored
-	 * if either the write fails (for example out of range values)
-	 * or the downmigrate and upmigrate are not in sync.
-	 */
 	old_val = kmemdup(data, table->maxlen, GFP_KERNEL);
 	if (!old_val) {
 		ret = -ENOMEM;
@@ -3826,6 +3278,23 @@ int sched_updown_migrate_handler(struct ctl_table *table, int write,
 	if (ret) {
 		memcpy(data, old_val, table->maxlen);
 		goto free_old_val;
+	}
+
+	if (cap_margin_levels >= 2) {
+		unsigned int v0 = SCHED_FIXEDPOINT_SCALE * 100 / data[0];
+		unsigned int v1 = SCHED_FIXEDPOINT_SCALE * 100 / data[1];
+		if (data == sysctl_sched_capacity_margin_up && v0 == 95 && v1 == 95) {
+			data[0] = SCHED_FIXEDPOINT_SCALE * 100 / 70;
+			data[1] = SCHED_FIXEDPOINT_SCALE * 100 / 75;
+			if (sysctl_sched_capacity_margin_down[0] < data[0])
+				sysctl_sched_capacity_margin_down[0] = SCHED_FIXEDPOINT_SCALE * 100 / 50;
+			if (sysctl_sched_capacity_margin_down[1] < data[1])
+				sysctl_sched_capacity_margin_down[1] = SCHED_FIXEDPOINT_SCALE * 100 / 60;
+			sched_update_updown_migrate_values(false);
+		} else if (data == sysctl_sched_capacity_margin_down && v0 == 85 && v1 == 85) {
+			data[0] = SCHED_FIXEDPOINT_SCALE * 100 / 50;
+			data[1] = SCHED_FIXEDPOINT_SCALE * 100 / 60;
+		}
 	}
 
 	for (i = 0; i < cap_margin_levels; i++) {

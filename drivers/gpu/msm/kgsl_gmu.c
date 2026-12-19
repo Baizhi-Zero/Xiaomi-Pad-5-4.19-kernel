@@ -1,8 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
-/*
- * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
- */
-
 #include <dt-bindings/regulator/qcom,rpmh-regulator-levels.h>
 #include <linux/delay.h>
 #include <linux/firmware.h>
@@ -31,8 +26,6 @@ struct gmu_iommu_context {
 #define DUMPMEM_SIZE SZ_16K
 
 #define DUMMY_SIZE   SZ_4K
-
-/* Define target specific GMU VMA configurations */
 
 struct gmu_vma_entry {
 	unsigned int start;
@@ -64,15 +57,6 @@ struct gmu_iommu_context gmu_ctx[] = {
 	[GMU_CONTEXT_KERNEL] = { .name = "gmu_kernel" }
 };
 
-/*
- * There are a few static memory buffers that are allocated and mapped at boot
- * time for GMU to function. The buffers are permanent (not freed) after
- * GPU boot. The size of the buffers are constant and not expected to change.
- *
- * We define an array and a simple allocator to keep track of the currently
- * active SMMU entries of GMU kernel mode context. Each entry is assigned
- * a unique address inside GMU kernel mode address range.
- */
 static unsigned int next_uncached_kernel_alloc;
 static unsigned int next_uncached_user_alloc;
 
@@ -122,7 +106,7 @@ static int gmu_user_fault_handler(struct iommu_domain *domain,
 static void free_gmu_mem(struct gmu_device *gmu,
 		struct gmu_memdesc *md)
 {
-	/* Free GMU image memory */
+
 	if (md->hostptr)
 		dma_free_attrs(&gmu->pdev->dev, (size_t) md->size,
 				(void *)md->hostptr, md->physaddr, 0);
@@ -175,12 +159,6 @@ struct gmu_memdesc *gmu_get_memdesc(struct gmu_device *gmu,
 	return NULL;
 }
 
-/*
- * allocate_gmu_kmem() - allocates and maps uncached GMU kernel shared memory
- * @gmu: Pointer to GMU device
- * @size: Requested size
- * @attrs: IOMMU mapping attributes
- */
 static struct gmu_memdesc *allocate_gmu_kmem(struct gmu_device *gmu,
 		enum gmu_mem_type mem_type, unsigned int addr,
 		unsigned int size, unsigned int attrs)
@@ -196,7 +174,6 @@ static struct gmu_memdesc *allocate_gmu_kmem(struct gmu_device *gmu,
 		return ERR_PTR(-EINVAL);
 	}
 
-	/* Non-TCM requests have page alignment requirement */
 	if ((mem_type != GMU_ITCM) && (mem_type != GMU_DTCM) &&
 			addr & (PAGE_SIZE - 1)) {
 		dev_err(&gmu->pdev->dev,
@@ -213,7 +190,7 @@ static struct gmu_memdesc *allocate_gmu_kmem(struct gmu_device *gmu,
 	switch (mem_type) {
 	case GMU_ITCM:
 	case GMU_DTCM:
-		/* Assign values and return without mapping */
+
 		md->size = size;
 		md->mem_type = mem_type;
 		md->gmuaddr = addr;
@@ -226,7 +203,7 @@ static struct gmu_memdesc *allocate_gmu_kmem(struct gmu_device *gmu,
 		break;
 
 	case GMU_NONCACHED_KERNEL:
-		/* Set start address for first uncached kernel alloc */
+
 		if (next_uncached_kernel_alloc == 0)
 			next_uncached_kernel_alloc = gmu->vma[mem_type].start;
 
@@ -238,7 +215,7 @@ static struct gmu_memdesc *allocate_gmu_kmem(struct gmu_device *gmu,
 		break;
 
 	case GMU_NONCACHED_USER:
-		/* Set start address for first uncached user alloc */
+
 		if (next_uncached_user_alloc == 0)
 			next_uncached_user_alloc = gmu->vma[mem_type].start;
 
@@ -295,11 +272,6 @@ static int gmu_iommu_cb_probe(struct gmu_device *gmu,
 		return -ENODEV;
 	}
 
-	/*
-	 * Disable stall on fault for the GMU context bank.
-	 * This sets SCTLR.CFCFG = 0.
-	 * Also note that, the smmu driver sets SCTLR.HUPCF = 0 by default.
-	 */
 	iommu_domain_set_attr(ctx->domain,
 		DOMAIN_ATTR_FAULT_MODEL_NO_STALL, &no_stall);
 
@@ -328,12 +300,6 @@ static struct {
 	},
 };
 
-/*
- * gmu_iommu_init() - probe IOMMU context banks used by GMU
- * and attach GMU device
- * @gmu: Pointer to GMU device
- * @node: Pointer to GMU device node
- */
 static int gmu_iommu_init(struct gmu_device *gmu, struct device_node *node)
 {
 	struct device_node *child;
@@ -366,11 +332,6 @@ static int gmu_iommu_init(struct gmu_device *gmu, struct device_node *node)
 	return 0;
 }
 
-/*
- * gmu_memory_close() - free all memory allocated for GMU and detach GMU
- * from IOMMU context banks.
- * @gmu: Pointer to GMU device
- */
 static void gmu_memory_close(struct gmu_device *gmu)
 {
 	int i;
@@ -382,7 +343,6 @@ static void gmu_memory_close(struct gmu_device *gmu)
 	gmu->gmu_log = NULL;
 	gmu->preallocations = false;
 
-	/* Unmap and free all memories in GMU kernel memory pool */
 	for (i = 0; i < GMU_KERNEL_ENTRIES; i++) {
 		if (!test_bit(i, &gmu->kmem_bitmap))
 			continue;
@@ -433,7 +393,6 @@ int gmu_prealloc_req(struct kgsl_device *device, struct gmu_block_header *blk)
 	enum gmu_mem_type type;
 	struct gmu_memdesc *md;
 
-	/* Check to see if this memdesc is already around */
 	md = gmu_get_memdesc(gmu, blk->addr, blk->value);
 	if (md)
 		return 0;
@@ -452,24 +411,17 @@ int gmu_prealloc_req(struct kgsl_device *device, struct gmu_block_header *blk)
 	return 0;
 }
 
-/*
- * gmu_memory_probe() - probe GMU IOMMU context banks and allocate memory
- * to share with GMU in kernel mode.
- * @device: Pointer to KGSL device
- */
 static int gmu_memory_probe(struct kgsl_device *device)
 {
 	struct gmu_device *gmu = KGSL_GMU_DEVICE(device);
 	struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
 
-	/* Allocates & maps memory for HFI */
 	if (IS_ERR_OR_NULL(gmu->hfi_mem))
 		gmu->hfi_mem = allocate_gmu_kmem(gmu, GMU_NONCACHED_KERNEL, 0,
 				HFIMEM_SIZE, (IOMMU_READ | IOMMU_WRITE));
 	if (IS_ERR(gmu->hfi_mem))
 		return PTR_ERR(gmu->hfi_mem);
 
-	/* Allocates & maps GMU crash dump memory */
 	if (adreno_is_a630(adreno_dev) || adreno_is_a615_family(adreno_dev)) {
 		if (IS_ERR_OR_NULL(gmu->dump_mem))
 			gmu->dump_mem = allocate_gmu_kmem(gmu,
@@ -480,7 +432,6 @@ static int gmu_memory_probe(struct kgsl_device *device)
 			return PTR_ERR(gmu->dump_mem);
 	}
 
-	/* GMU master log */
 	if (IS_ERR_OR_NULL(gmu->gmu_log))
 		gmu->gmu_log = allocate_gmu_kmem(gmu, GMU_NONCACHED_KERNEL, 0,
 				LOGMEM_SIZE,
@@ -488,15 +439,6 @@ static int gmu_memory_probe(struct kgsl_device *device)
 	return PTR_ERR_OR_ZERO(gmu->gmu_log);
 }
 
-/*
- * gmu_dcvs_set() - request GMU to change GPU frequency and/or bandwidth.
- * @device: Pointer to the device
- * @gpu_pwrlevel: index to GPU DCVS table used by KGSL
- * @bus_level: index to GPU bus table used by KGSL
- *
- * The function converts GPU power level and bus level index used by KGSL
- * to index being used by GMU/RPMh.
- */
 static int gmu_dcvs_set(struct kgsl_device *device,
 		unsigned int gpu_pwrlevel, unsigned int bus_level)
 {
@@ -510,15 +452,12 @@ static int gmu_dcvs_set(struct kgsl_device *device,
 		.bw = INVALID_DCVS_IDX,
 	};
 
-
-	/* If GMU has not been started, save it */
 	if (!test_bit(GMU_HFI_ON, &device->gmu_core.flags)) {
-		/* store clock change request */
+
 		set_bit(GMU_DCVS_REPLAY, &device->gmu_core.flags);
 		return 0;
 	}
 
-	/* Do not set to XO and lower GPU clock vote from GMU */
 	if ((gpu_pwrlevel != INVALID_DCVS_IDX) &&
 			(gpu_pwrlevel >= gmu->num_gpupwrlevels - 1))
 		return -EINVAL;
@@ -529,7 +468,6 @@ static int gmu_dcvs_set(struct kgsl_device *device,
 	if (bus_level < gmu->num_bwlevels && bus_level > 0)
 		req.bw = bus_level;
 
-	/* GMU will vote for slumber levels through the sleep sequence */
 	if ((req.freq == INVALID_DCVS_IDX) &&
 		(req.bw == INVALID_DCVS_IDX)) {
 		clear_bit(GMU_DCVS_REPLAY, &device->gmu_core.flags);
@@ -547,15 +485,6 @@ static int gmu_dcvs_set(struct kgsl_device *device,
 			"Failed to set GPU perf idx %d, bw idx %d\n",
 			req.freq, req.bw);
 
-		/*
-		 * We can be here in two situations. First, we send a dcvs
-		 * hfi so gmu knows at what level it must bring up the gpu.
-		 * If that fails, it is already being handled as part of
-		 * gmu boot failures. The other reason why we are here is
-		 * because we are trying to scale an active gpu. For this,
-		 * we need to do inline snapshot and dispatcher based
-		 * recovery.
-		 */
 		if (test_bit(ADRENO_DEVICE_STARTED, &adreno_dev->priv)) {
 			gmu_core_snapshot(device);
 			adreno_set_gpu_fault(adreno_dev, ADRENO_GMU_FAULT);
@@ -565,7 +494,6 @@ static int gmu_dcvs_set(struct kgsl_device *device,
 		}
 	}
 
-	/* indicate actual clock change */
 	clear_bit(GMU_DCVS_REPLAY, &device->gmu_core.flags);
 	return ret;
 }
@@ -585,15 +513,6 @@ enum rpmh_vote_type {
 	INVALID_ARC_VOTE,
 };
 
-/*
- * rpmh_arc_cmds() - query RPMh command database for GX/CX/MX rail
- * VLVL tables. The index of table will be used by GMU to vote rail
- * voltage.
- *
- * @gmu: Pointer to GMU device
- * @arc: Pointer to RPMh rail controller (ARC) voltage table
- * @res_id: Pointer to 8 char array that contains rail name
- */
 static int rpmh_arc_cmds(struct gmu_device *gmu,
 		struct rpmh_arc_vals *arc, const char *res_id)
 {
@@ -614,13 +533,6 @@ static int rpmh_arc_cmds(struct gmu_device *gmu,
 
 	cmd_db_read_aux_data(res_id, (uint8_t *)arc->val, len);
 
-	/*
-	 * cmd_db_read_aux_data() gives us a zero-padded table of
-	 * size len that contains the arc values. To determine the
-	 * number of arc values, we loop through the table and count
-	 * them until we get to the end of the buffer or hit the
-	 * zero padding.
-	 */
 	for (arc->num = 1; arc->num < (len >> 1); arc->num++) {
 		if (arc->val[arc->num - 1] != 0 &&  arc->val[arc->num] == 0)
 			break;
@@ -629,18 +541,6 @@ static int rpmh_arc_cmds(struct gmu_device *gmu,
 	return 0;
 }
 
-/*
- * setup_volt_dependency_tbl() - set up GX->MX or CX->MX rail voltage
- * dependencies. Second rail voltage shall be equal to or higher than
- * primary rail voltage. VLVL table index was used by RPMh for PMIC
- * voltage setting.
- * @votes: Pointer to a ARC vote descriptor
- * @pri_rail: Pointer to primary power rail VLVL table
- * @sec_rail: Pointer to second/dependent power rail VLVL table
- * @vlvl: Pointer to VLVL table being used by GPU or GMU driver, a subset
- *	of pri_rail VLVL table
- * @num_entries: Valid number of entries in table pointed by "vlvl" parameter
- */
 static int setup_volt_dependency_tbl(uint32_t *votes,
 		struct rpmh_arc_vals *pri_rail, struct rpmh_arc_vals *sec_rail,
 		u16 *vlvl, unsigned int num_entries)
@@ -649,14 +549,9 @@ static int setup_volt_dependency_tbl(uint32_t *votes,
 	uint16_t cur_vlvl;
 	bool found_match;
 
-	/* i tracks current KGSL GPU frequency table entry
-	 * j tracks secondary rail voltage table entry
-	 * k tracks primary rail voltage table entry
-	 */
 	for (i = 0; i < num_entries; i++) {
 		found_match = false;
 
-		/* Look for a primary rail voltage that matches a VLVL level */
 		for (k = 0; k < pri_rail->num; k++) {
 			if (pri_rail->val[k] >= vlvl[i]) {
 				cur_vlvl = pri_rail->val[k];
@@ -665,15 +560,17 @@ static int setup_volt_dependency_tbl(uint32_t *votes,
 			}
 		}
 
-		/* If we did not find a matching VLVL level then abort */
-		if (!found_match)
-			return -EINVAL;
+		if (!found_match) {
+			if (pri_rail->num > 0) {
+				k = pri_rail->num - 1;
+				cur_vlvl = pri_rail->val[k];
+				pr_warn("kgsl-gmu: clamped vlvl %u -> %u\n",
+					vlvl[i], cur_vlvl);
+			} else {
+				return -EINVAL;
+			}
+		}
 
-		/*
-		 * Look for a secondary rail index whose VLVL value
-		 * is greater than or equal to the VLVL value of the
-		 * corresponding index of the primary rail
-		 */
 		for (j = 0; j < sec_rail->num; j++) {
 			if (sec_rail->val[j] >= cur_vlvl ||
 					j + 1 == sec_rail->num)
@@ -689,27 +586,16 @@ static int setup_volt_dependency_tbl(uint32_t *votes,
 	return 0;
 }
 
-
 static int rpmh_gmu_arc_votes_init(struct gmu_device *gmu,
 		struct rpmh_arc_vals *pri_rail, struct rpmh_arc_vals *sec_rail)
 {
-	/* Hardcoded values of GMU CX voltage levels */
+
 	u16 gmu_cx_vlvl[] = { 0, RPMH_REGULATOR_LEVEL_MIN_SVS };
 
 	return setup_volt_dependency_tbl(gmu->rpmh_votes.cx_votes, pri_rail,
 						sec_rail, gmu_cx_vlvl, 2);
 }
 
-/*
- * rpmh_arc_votes_init() - initialized GX RPMh votes needed for rails
- * voltage scaling by GMU.
- * @device: Pointer to KGSL device
- * @gmu: Pointer to GMU device
- * @pri_rail: Pointer to primary power rail VLVL table
- * @sec_rail: Pointer to second/dependent power rail VLVL table
- *	of pri_rail VLVL table
- * @type: the type of the primary rail, GPU or GMU
- */
 static int rpmh_arc_votes_init(struct kgsl_device *device,
 		struct gmu_device *gmu, struct rpmh_arc_vals *pri_rail,
 		struct rpmh_arc_vals *sec_rail, unsigned int type)
@@ -734,9 +620,8 @@ static int rpmh_arc_votes_init(struct kgsl_device *device,
 
 	memset(vlvl_tbl, 0, sizeof(vlvl_tbl));
 
-	/* Get the values from OPP API */
 	for (i = 0; i < num_freqs; i++) {
-		/* Hardcode VLVL 0 because it is not present in OPP */
+
 		if (freq_tbl[i] == 0) {
 			vlvl_tbl[i] = 0;
 			continue;
@@ -760,14 +645,6 @@ static int rpmh_arc_votes_init(struct kgsl_device *device,
 						sec_rail, vlvl_tbl, num_freqs);
 }
 
-/*
- * build_rpmh_bw_votes() - build TCS commands to vote for bandwidth.
- * Each command sets frequency of a node along path to DDR or CNOC.
- * @rpmh_vote: Pointer to RPMh vote needed by GMU to set BW via RPMh
- * @num_usecases: Number of BW use cases (or BW levels)
- * @handle: Provided by bus driver. It contains TCS command sets for
- * all BW use cases of a bus client.
- */
 static void build_rpmh_bw_votes(struct gmu_bw_votes *rpmh_vote,
 		unsigned int num_usecases, struct msm_bus_tcs_handle handle)
 {
@@ -778,13 +655,7 @@ static void build_rpmh_bw_votes(struct gmu_bw_votes *rpmh_vote,
 		tmp = &handle.usecases[i];
 		for (j = 0; j < tmp->num_cmds; j++) {
 			if (!i) {
-			/*
-			 * Wait bitmask and TCS command addresses are
-			 * same for all bw use cases. To save data volume
-			 * exchanged between driver and GMU, only
-			 * transfer bitmasks and TCS command addresses
-			 * of first set of bw use case
-			 */
+
 				rpmh_vote->cmds_per_bw_vote = tmp->num_cmds;
 				rpmh_vote->cmds_wait_bitmask =
 						tmp->cmds[j].wait ?
@@ -830,11 +701,6 @@ static void build_bwtable_cmd_cache(struct gmu_device *gmu)
 				votes->cnoc_votes.cmd_data[i][j];
 }
 
-/*
- * gmu_bus_vote_init - initialized RPMh votes needed for bw scaling by GMU.
- * @gmu: Pointer to GMU device
- * @pwr: Pointer to KGSL power controller
- */
 static int gmu_bus_vote_init(struct gmu_device *gmu, struct kgsl_pwrctrl *pwr)
 {
 	struct msm_bus_tcs_usecase *usecases;
@@ -849,18 +715,12 @@ static int gmu_bus_vote_init(struct gmu_device *gmu, struct kgsl_pwrctrl *pwr)
 	hdl.num_usecases = gmu->num_bwlevels;
 	hdl.usecases = usecases;
 
-	/*
-	 * Query TCS command set for each use case defined in GPU b/w table
-	 */
 	ret = msm_bus_scale_query_tcs_cmd_all(&hdl, gmu->pcl);
 	if (ret)
 		goto out;
 
 	build_rpmh_bw_votes(&votes->ddr_votes, gmu->num_bwlevels, hdl);
 
-	/*
-	 *Query CNOC TCS command set for each use case defined in cnoc bw table
-	 */
 	ret = msm_bus_scale_query_tcs_cmd_all(&hdl, gmu->ccl);
 	if (ret)
 		goto out;
@@ -881,12 +741,10 @@ static int gmu_rpmh_init(struct kgsl_device *device,
 	struct rpmh_arc_vals gfx_arc, cx_arc, mx_arc;
 	int ret;
 
-	/* Initialize BW tables */
 	ret = gmu_bus_vote_init(gmu, pwr);
 	if (ret)
 		return ret;
 
-	/* Populate GPU and GMU frequency vote table */
 	ret = rpmh_arc_cmds(gmu, &gfx_arc, gfx_res_id);
 	if (ret)
 		return ret;
@@ -918,9 +776,8 @@ static irqreturn_t gmu_irq_handler(int irq, void *data)
 	adreno_write_gmureg(ADRENO_DEVICE(device),
 			ADRENO_REG_GMU_AO_HOST_INTERRUPT_CLR, status);
 
-	/* Ignore GMU_INT_RSCC_COMP and GMU_INT_DBD WAKEUP interrupts */
 	if (status & GMU_INT_WDOG_BITE) {
-		/* Temporarily mask the watchdog interrupt to prevent a storm */
+
 		adreno_read_gmureg(adreno_dev,
 				ADRENO_REG_GMU_AO_HOST_INTERRUPT_MASK, &mask);
 		adreno_write_gmureg(adreno_dev,
@@ -928,11 +785,6 @@ static irqreturn_t gmu_irq_handler(int irq, void *data)
 				(mask | GMU_INT_WDOG_BITE));
 
 		adreno_gmu_send_nmi(adreno_dev);
-		/*
-		 * There is sufficient delay for the GMU to have finished
-		 * handling the NMI before snapshot is taken, as the fault
-		 * worker is scheduled below.
-		 */
 
 		dev_err_ratelimited(&gmu->pdev->dev,
 				"GMU watchdog expired interrupt received\n");
@@ -1170,13 +1022,11 @@ static int gmu_acd_set(struct kgsl_device *device, unsigned int val)
 	if (!gmu->mailbox.client)
 		return -EINVAL;
 
-	/* Don't do any unneeded work if ACD is already in the correct state */
 	if (val == test_bit(ADRENO_ACD_CTRL, &adreno_dev->pwrctrl_flag))
 		return 0;
 
 	mutex_lock(&device->mutex);
 
-	/* Power down the GPU before enabling or disabling ACD */
 	kgsl_pwrctrl_change_state(device, KGSL_STATE_SUSPEND);
 
 	if (val) {
@@ -1197,13 +1047,11 @@ static int gmu_tcm_init(struct gmu_device *gmu)
 {
 	struct gmu_memdesc *md;
 
-	/* Reserve a memdesc for ITCM. No actually memory allocated */
 	md = allocate_gmu_kmem(gmu, GMU_ITCM, gmu->vma[GMU_ITCM].start,
 			gmu->vma[GMU_ITCM].size, 0);
 	if (IS_ERR(md))
 		return PTR_ERR(md);
 
-	/* Reserve a memdesc for DTCM. No actually memory allocated */
 	md = allocate_gmu_kmem(gmu, GMU_DTCM, gmu->vma[GMU_DTCM].start,
 			gmu->vma[GMU_DTCM].size, 0);
 
@@ -1215,7 +1063,6 @@ int gmu_cache_finalize(struct kgsl_device *device)
 	struct gmu_device *gmu = KGSL_GMU_DEVICE(device);
 	struct gmu_memdesc *md;
 
-	/* Preallocations were made so no need to request all this memory */
 	if (gmu->preallocations)
 		return 0;
 
@@ -1241,7 +1088,7 @@ int gmu_cache_finalize(struct kgsl_device *device)
 		return PTR_ERR(md);
 
 	if (ADRENO_FEATURE(ADRENO_DEVICE(device), ADRENO_ECP)) {
-		/* Allocation to account for future MEM_ALLOC buffers */
+
 		md = allocate_gmu_kmem(gmu, GMU_NONCACHED_KERNEL,
 				0, SZ_32K,
 				(IOMMU_READ | IOMMU_WRITE | IOMMU_PRIV));
@@ -1310,7 +1157,6 @@ static void gmu_acd_probe(struct kgsl_device *device, struct gmu_device *gmu,
 			"AOP mailbox init failed: %d\n", ret);
 }
 
-/* Do not access any GMU registers in GMU probe function */
 static int gmu_probe(struct kgsl_device *device, struct device_node *node)
 {
 	struct gmu_device *gmu;
@@ -1336,17 +1182,14 @@ static int gmu_probe(struct kgsl_device *device, struct device_node *node)
 
 	of_dma_configure(&gmu->pdev->dev, node, true);
 
-	/* Set up GMU regulators */
 	ret = gmu_regulators_probe(gmu, node);
 	if (ret)
 		goto error;
 
-	/* Set up GMU clocks */
 	ret = gmu_clocks_probe(gmu, node);
 	if (ret)
 		goto error;
 
-	/* Set up GMU IOMMU and shared memory with GMU */
 	ret = gmu_iommu_init(gmu, node);
 	if (ret)
 		goto error;
@@ -1360,7 +1203,6 @@ static int gmu_probe(struct kgsl_device *device, struct device_node *node)
 	if (ret)
 		goto error;
 
-	/* Map and reserve GMU CSRs registers */
 	ret = gmu_reg_probe(device);
 	if (ret)
 		goto error;
@@ -1369,7 +1211,6 @@ static int gmu_probe(struct kgsl_device *device, struct device_node *node)
 			(gmu->reg_phys - device->reg_phys) >> 2;
 	device->gmu_core.reg_len = gmu->reg_len;
 
-	/* Initialize HFI and GMU interrupts */
 	ret = kgsl_request_irq(gmu->pdev, "kgsl_hfi_irq",
 			hfi_irq_handler, device);
 	if (ret < 0)
@@ -1382,8 +1223,6 @@ static int gmu_probe(struct kgsl_device *device, struct device_node *node)
 		goto error;
 	gmu->gmu_interrupt_num = ret;
 
-	/* Don't enable GMU interrupts until GMU started */
-	/* We cannot use irq_disable because it writes registers */
 	disable_irq(gmu->gmu_interrupt_num);
 	disable_irq(hfi->hfi_interrupt_num);
 
@@ -1398,22 +1237,18 @@ static int gmu_probe(struct kgsl_device *device, struct device_node *node)
 		gmu->gpu_freqs[i] = pwr->pwrlevels[j].gpu_freq;
 	}
 
-	/* Initializes GPU b/w levels configuration */
 	ret = gmu_gpu_bw_probe(device, gmu);
 	if (ret)
 		goto error;
 
-	/* Initialize GMU CNOC b/w levels configuration */
 	ret = gmu_cnoc_bw_probe(gmu);
 	if (ret)
 		goto error;
 
-	/* Populates RPMh configurations */
 	ret = gmu_rpmh_init(device, gmu, pwr);
 	if (ret)
 		goto error;
 
-	/* Set up GMU idle states */
 	if (ADRENO_FEATURE(adreno_dev, ADRENO_MIN_VOLT))
 		gmu->idle_level = GPU_HW_MIN_VOLT;
 	else if (ADRENO_FEATURE(adreno_dev, ADRENO_HW_NAP))
@@ -1500,7 +1335,7 @@ static int gmu_enable_gdsc(struct gmu_device *gmu)
 	return ret;
 }
 
-#define CX_GDSC_TIMEOUT	5000	/* ms */
+#define CX_GDSC_TIMEOUT	5000
 static int gmu_disable_gdsc(struct kgsl_device *device)
 {
 	struct gmu_device *gmu = KGSL_GMU_DEVICE(device);
@@ -1517,12 +1352,6 @@ static int gmu_disable_gdsc(struct kgsl_device *device)
 		return ret;
 	}
 
-	/*
-	 * After GX GDSC is off, CX GDSC must be off
-	 * Voting off alone from GPU driver cannot
-	 * Guarantee CX GDSC off. Polling with 5s
-	 * timeout to ensure
-	 */
 	t = jiffies + msecs_to_jiffies(CX_GDSC_TIMEOUT);
 	do {
 		if (!gmu_core_dev_cx_is_on(device))
@@ -1547,7 +1376,6 @@ static int gmu_suspend(struct kgsl_device *device)
 	if (!test_bit(GMU_CLK_ON, &device->gmu_core.flags))
 		return 0;
 
-	/* Pending message in all queues are abandoned */
 	gmu_dev_ops->irq_disable(device);
 	hfi_stop(gmu);
 
@@ -1577,12 +1405,11 @@ static void gmu_snapshot(struct kgsl_device *device)
 	struct gmu_dev_ops *gmu_dev_ops = GMU_DEVICE_OPS(device);
 	struct gmu_device *gmu = KGSL_GMU_DEVICE(device);
 
-	/* Abstain from sending another nmi or over-writing snapshot */
 	if (test_and_set_bit(GMU_FAULT, &device->gmu_core.flags))
 		return;
 
 	adreno_gmu_send_nmi(adreno_dev);
-	/* Wait for the NMI to be handled */
+
 	udelay(100);
 	kgsl_device_snapshot(device, NULL, true);
 
@@ -1613,7 +1440,7 @@ static int gmu_init(struct kgsl_device *device)
 
 	return 0;
 }
-/* To be called to power on both GPU and GMU */
+
 static int gmu_start(struct kgsl_device *device)
 {
 	int ret = 0;
@@ -1633,7 +1460,6 @@ static int gmu_start(struct kgsl_device *device)
 		gmu_enable_clks(device);
 		gmu_dev_ops->irq_enable(device);
 
-		/* Vote for minimal DDR BW for GMU to init */
 		ret = msm_bus_scale_client_update_request(gmu->pcl,
 				pwr->pwrlevels[pwr->default_pwrlevel].bus_min);
 		if (ret)
@@ -1649,7 +1475,6 @@ static int gmu_start(struct kgsl_device *device)
 		if (ret)
 			goto error_gmu;
 
-		/* Request default DCVS level */
 		ret = kgsl_pwrctrl_set_default_gpu_pwrlevel(device);
 		if (ret)
 			goto error_gmu;
@@ -1690,12 +1515,10 @@ static int gmu_start(struct kgsl_device *device)
 		if (ret)
 			goto error_gmu;
 
-
 		ret = hfi_start(device, gmu, GMU_COLD_BOOT);
 		if (ret)
 			goto error_gmu;
 
-		/* Send DCVS level prior to reset*/
 		kgsl_pwrctrl_set_default_gpu_pwrlevel(device);
 
 		break;
@@ -1712,7 +1535,6 @@ error_gmu:
 	return ret;
 }
 
-/* Caller shall ensure GPU is ready for SLUMBER */
 static void gmu_stop(struct kgsl_device *device)
 {
 	struct gmu_device *gmu = KGSL_GMU_DEVICE(device);
@@ -1722,13 +1544,11 @@ static void gmu_stop(struct kgsl_device *device)
 	if (!test_bit(GMU_CLK_ON, &device->gmu_core.flags))
 		return;
 
-	/* Force suspend if gmu is already in fault */
 	if (test_bit(GMU_FAULT, &device->gmu_core.flags)) {
 		gmu_core_suspend(device);
 		return;
 	}
 
-	/* Wait for the lowest idle level we requested */
 	if (gmu_core_dev_wait_for_lowest_idle(device))
 		goto error;
 
@@ -1741,7 +1561,6 @@ static void gmu_stop(struct kgsl_device *device)
 			gmu_dev_ops->wait_for_gmu_idle(device))
 		goto error;
 
-	/* Pending message in all queues are abandoned */
 	gmu_dev_ops->irq_disable(device);
 	hfi_stop(gmu);
 
@@ -1755,10 +1574,7 @@ static void gmu_stop(struct kgsl_device *device)
 error:
 	dev_err(&gmu->pdev->dev, "Failed to stop GMU\n");
 	gmu_core_snapshot(device);
-	/*
-	 * We failed to stop the gmu successfully. Force a suspend
-	 * to set things up for a fresh start.
-	 */
+
 	gmu_core_suspend(device);
 }
 

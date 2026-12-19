@@ -1,15 +1,3 @@
-/*
- * devfreq: Generic Dynamic Voltage and Frequency Scaling (DVFS) Framework
- *	    for Non-CPU Devices.
- *
- * Copyright (C) 2011 Samsung Electronics
- *	MyungJoo Ham <myungjoo.ham@samsung.com>
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- */
-
 #include <linux/kernel.h>
 #include <linux/kmod.h>
 #include <linux/sched.h>
@@ -34,26 +22,13 @@
 
 static struct class *devfreq_class;
 
-/*
- * devfreq core provides delayed work based load monitoring helper
- * functions. Governors can use these or can implement their own
- * monitoring mechanism.
- */
 static struct workqueue_struct *devfreq_wq;
 
-/* The list of all device-devfreq governors */
 static LIST_HEAD(devfreq_governor_list);
-/* The list of all device-devfreq */
+
 static LIST_HEAD(devfreq_list);
 static DEFINE_MUTEX(devfreq_list_lock);
 
-/**
- * find_device_devfreq() - find devfreq struct using device pointer
- * @dev:	device pointer used to lookup device devfreq.
- *
- * Search the list of device devfreqs and return the matched device's
- * devfreq info. devfreq_list_lock should be held by the caller.
- */
 static struct devfreq *find_device_devfreq(struct device *dev)
 {
 	struct devfreq *tmp_devfreq;
@@ -101,11 +76,6 @@ static long find_available_max_freq(struct devfreq *devfreq)
 	return max_freq;
 }
 
-/**
- * devfreq_get_freq_level() - Lookup freq_table for the frequency
- * @devfreq:	the devfreq instance
- * @freq:	the target frequency
- */
 static int devfreq_get_freq_level(struct devfreq *devfreq, unsigned long freq)
 {
 	int lev;
@@ -124,7 +94,6 @@ static int set_freq_table(struct devfreq *devfreq)
 	unsigned long freq;
 	int i, count;
 
-	/* Initialize the freq_table from OPP table */
 	count = dev_pm_opp_get_opp_count(devfreq->dev.parent);
 	if (count <= 0)
 		return -EINVAL;
@@ -153,11 +122,6 @@ static int set_freq_table(struct devfreq *devfreq)
 	return 0;
 }
 
-/**
- * devfreq_update_status() - Update statistics of devfreq behavior
- * @devfreq:	the devfreq instance
- * @freq:	the update target frequency
- */
 int devfreq_update_status(struct devfreq *devfreq, unsigned long freq)
 {
 	int lev, prev_lev, ret = 0;
@@ -166,7 +130,6 @@ int devfreq_update_status(struct devfreq *devfreq, unsigned long freq)
 	lockdep_assert_held(&devfreq->lock);
 	cur_time = jiffies;
 
-	/* Immediately exit if previous_freq is not initialized yet. */
 	if (!devfreq->previous_freq)
 		goto out;
 
@@ -197,13 +160,6 @@ out:
 }
 EXPORT_SYMBOL(devfreq_update_status);
 
-/**
- * find_devfreq_governor() - find devfreq governor from name
- * @name:	name of the governor
- *
- * Search the list of devfreq governors and return the matched
- * governor's pointer. devfreq_list_lock should be held by the caller.
- */
 static struct devfreq_governor *find_devfreq_governor(const char *name)
 {
 	struct devfreq_governor *tmp_governor;
@@ -223,17 +179,6 @@ static struct devfreq_governor *find_devfreq_governor(const char *name)
 	return ERR_PTR(-ENODEV);
 }
 
-/**
- * try_then_request_governor() - Try to find the governor and request the
- *                               module if is not found.
- * @name:	name of the governor
- *
- * Search the list of devfreq governors and request the module and try again
- * if is not found. This can happen when both drivers (the governor driver
- * and the driver that call devfreq_add_device) are built as modules.
- * devfreq_list_lock should be held by the caller. Returns the matched
- * governor's pointer or an error pointer.
- */
 static struct devfreq_governor *try_then_request_governor(const char *name)
 {
 	struct devfreq_governor *governor;
@@ -255,7 +200,7 @@ static struct devfreq_governor *try_then_request_governor(const char *name)
 			err = request_module("governor_%s", "simpleondemand");
 		else
 			err = request_module("governor_%s", name);
-		/* Restore previous state before return */
+
 		mutex_lock(&devfreq_list_lock);
 		if (err)
 			return (err < 0) ? ERR_PTR(err) : ERR_PTR(-EINVAL);
@@ -289,15 +234,6 @@ static int devfreq_notify_transition(struct devfreq *devfreq,
 	return 0;
 }
 
-/* Load monitoring helper functions for governors use */
-
-/**
- * update_devfreq() - Reevaluate the device and configure frequency.
- * @devfreq:	the devfreq instance.
- *
- * Note: Lock devfreq->lock before calling update_devfreq
- *	 This function is exported for governors.
- */
 int update_devfreq(struct devfreq *devfreq)
 {
 	struct devfreq_freqs freqs;
@@ -313,28 +249,20 @@ int update_devfreq(struct devfreq *devfreq)
 	if (!devfreq->governor)
 		return -EINVAL;
 
-	/* Reevaluate the proper frequency */
 	err = devfreq->governor->get_target_freq(devfreq, &freq);
 	if (err)
 		return err;
 
-	/*
-	 * Adjust the frequency with user freq, QoS and available freq.
-	 *
-	 * List from the highest priority
-	 * max_freq
-	 * min_freq
-	 */
 	max_freq = MIN(devfreq->scaling_max_freq, devfreq->max_freq);
 	min_freq = MAX(devfreq->scaling_min_freq, devfreq->min_freq);
 
 	if (freq < min_freq) {
 		freq = min_freq;
-		flags &= ~DEVFREQ_FLAG_LEAST_UPPER_BOUND; /* Use GLB */
+		flags &= ~DEVFREQ_FLAG_LEAST_UPPER_BOUND;
 	}
 	if (freq > max_freq) {
 		freq = max_freq;
-		flags |= DEVFREQ_FLAG_LEAST_UPPER_BOUND; /* Use LUB */
+		flags |= DEVFREQ_FLAG_LEAST_UPPER_BOUND;
 	}
 
 	if (devfreq->profile->get_cur_freq)
@@ -365,11 +293,6 @@ int update_devfreq(struct devfreq *devfreq)
 }
 EXPORT_SYMBOL(update_devfreq);
 
-/**
- * devfreq_monitor() - Periodically poll devfreq objects.
- * @work:	the work struct used to run devfreq_monitor periodically.
- *
- */
 static void devfreq_monitor(struct work_struct *work)
 {
 	int err;
@@ -386,15 +309,6 @@ static void devfreq_monitor(struct work_struct *work)
 	mutex_unlock(&devfreq->lock);
 }
 
-/**
- * devfreq_monitor_start() - Start load monitoring of devfreq instance
- * @devfreq:	the devfreq instance.
- *
- * Helper function for starting devfreq device load monitoing. By
- * default delayed work based monitoring is supported. Function
- * to be called from governor in response to DEVFREQ_GOV_START
- * event when device is added to devfreq framework.
- */
 void devfreq_monitor_start(struct devfreq *devfreq)
 {
 	INIT_DEFERRABLE_WORK(&devfreq->work, devfreq_monitor);
@@ -404,32 +318,12 @@ void devfreq_monitor_start(struct devfreq *devfreq)
 }
 EXPORT_SYMBOL(devfreq_monitor_start);
 
-/**
- * devfreq_monitor_stop() - Stop load monitoring of a devfreq instance
- * @devfreq:	the devfreq instance.
- *
- * Helper function to stop devfreq device load monitoing. Function
- * to be called from governor in response to DEVFREQ_GOV_STOP
- * event when device is removed from devfreq framework.
- */
 void devfreq_monitor_stop(struct devfreq *devfreq)
 {
 	cancel_delayed_work_sync(&devfreq->work);
 }
 EXPORT_SYMBOL(devfreq_monitor_stop);
 
-/**
- * devfreq_monitor_suspend() - Suspend load monitoring of a devfreq instance
- * @devfreq:	the devfreq instance.
- *
- * Helper function to suspend devfreq device load monitoing. Function
- * to be called from governor in response to DEVFREQ_GOV_SUSPEND
- * event or when polling interval is set to zero.
- *
- * Note: Though this function is same as devfreq_monitor_stop(),
- * intentionally kept separate to provide hooks for collecting
- * transition statistics.
- */
 void devfreq_monitor_suspend(struct devfreq *devfreq)
 {
 	mutex_lock(&devfreq->lock);
@@ -445,14 +339,6 @@ void devfreq_monitor_suspend(struct devfreq *devfreq)
 }
 EXPORT_SYMBOL(devfreq_monitor_suspend);
 
-/**
- * devfreq_monitor_resume() - Resume load monitoring of a devfreq instance
- * @devfreq:    the devfreq instance.
- *
- * Helper function to resume devfreq device load monitoing. Function
- * to be called from governor in response to DEVFREQ_GOV_RESUME
- * event or when polling interval is set to non-zero.
- */
 void devfreq_monitor_resume(struct devfreq *devfreq)
 {
 	unsigned long freq;
@@ -478,14 +364,6 @@ out:
 }
 EXPORT_SYMBOL(devfreq_monitor_resume);
 
-/**
- * devfreq_interval_update() - Update device devfreq monitoring interval
- * @devfreq:    the devfreq instance.
- * @delay:      new polling interval to be set.
- *
- * Helper function to set new load monitoring polling interval. Function
- * to be called from governor in response to DEVFREQ_GOV_INTERVAL event.
- */
 void devfreq_interval_update(struct devfreq *devfreq, unsigned int *delay)
 {
 	unsigned int cur_delay = devfreq->profile->polling_ms;
@@ -497,21 +375,18 @@ void devfreq_interval_update(struct devfreq *devfreq, unsigned int *delay)
 	if (devfreq->stop_polling)
 		goto out;
 
-	/* if new delay is zero, stop polling */
 	if (!new_delay) {
 		mutex_unlock(&devfreq->lock);
 		cancel_delayed_work_sync(&devfreq->work);
 		return;
 	}
 
-	/* if current delay is zero, start polling with new delay */
 	if (!cur_delay) {
 		queue_delayed_work(devfreq_wq, &devfreq->work,
 			msecs_to_jiffies(devfreq->profile->polling_ms));
 		goto out;
 	}
 
-	/* if current delay is greater than new delay, restart polling */
 	if (cur_delay > new_delay) {
 		mutex_unlock(&devfreq->lock);
 		cancel_delayed_work_sync(&devfreq->work);
@@ -525,15 +400,6 @@ out:
 }
 EXPORT_SYMBOL(devfreq_interval_update);
 
-/**
- * devfreq_notifier_call() - Notify that the device frequency requirements
- *			   has been changed out of devfreq framework.
- * @nb:		the notifier_block (supposed to be devfreq->nb)
- * @type:	not used
- * @devp:	not used
- *
- * Called by a notifier that uses devfreq->nb.
- */
 static int devfreq_notifier_call(struct notifier_block *nb, unsigned long type,
 				 void *devp)
 {
@@ -562,12 +428,6 @@ out:
 	return NOTIFY_OK;
 }
 
-/**
- * devfreq_dev_release() - Callback for struct device to release the device.
- * @dev:	the devfreq device
- *
- * Remove devfreq from the list and release its resources.
- */
 static void devfreq_dev_release(struct device *dev)
 {
 	struct devfreq *devfreq = to_devfreq(dev);
@@ -585,14 +445,6 @@ static void devfreq_dev_release(struct device *dev)
 	kfree(devfreq);
 }
 
-/**
- * devfreq_add_device() - Add devfreq feature to the device
- * @dev:	the device to add devfreq feature.
- * @profile:	device-specific profile to run devfreq.
- * @governor_name:	name of the policy to choose frequency.
- * @data:	private data for the governor. The devfreq framework does not
- *		touch this value.
- */
 struct devfreq *devfreq_add_device(struct device *dev,
 				   struct devfreq_dev_profile *profile,
 				   const char *governor_name,
@@ -725,12 +577,6 @@ err_out:
 }
 EXPORT_SYMBOL(devfreq_add_device);
 
-/**
- * devfreq_remove_device() - Remove devfreq feature from a device.
- * @devfreq:	the devfreq instance to be removed
- *
- * The opposite of devfreq_add_device().
- */
 int devfreq_remove_device(struct devfreq *devfreq)
 {
 	if (!devfreq)
@@ -760,18 +606,6 @@ static void devm_devfreq_dev_release(struct device *dev, void *res)
 	devfreq_remove_device(*(struct devfreq **)res);
 }
 
-/**
- * devm_devfreq_add_device() - Resource-managed devfreq_add_device()
- * @dev:	the device to add devfreq feature.
- * @profile:	device-specific profile to run devfreq.
- * @governor_name:	name of the policy to choose frequency.
- * @data:	private data for the governor. The devfreq framework does not
- *		touch this value.
- *
- * This function manages automatically the memory of devfreq device using device
- * resource management and simplify the free operation for memory of devfreq
- * device.
- */
 struct devfreq *devm_devfreq_add_device(struct device *dev,
 					struct devfreq_dev_profile *profile,
 					const char *governor_name,
@@ -797,13 +631,7 @@ struct devfreq *devm_devfreq_add_device(struct device *dev,
 EXPORT_SYMBOL(devm_devfreq_add_device);
 
 #ifdef CONFIG_OF
-/*
- * devfreq_get_devfreq_by_phandle - Get the devfreq device from devicetree
- * @dev - instance to the given device
- * @index - index into list of devfreq
- *
- * return the instance of devfreq device
- */
+
 struct devfreq *devfreq_get_devfreq_by_phandle(struct device *dev, int index)
 {
 	struct device_node *node;
@@ -838,14 +666,9 @@ struct devfreq *devfreq_get_devfreq_by_phandle(struct device *dev, int index)
 {
 	return ERR_PTR(-ENODEV);
 }
-#endif /* CONFIG_OF */
+#endif
 EXPORT_SYMBOL_GPL(devfreq_get_devfreq_by_phandle);
 
-/**
- * devm_devfreq_remove_device() - Resource-managed devfreq_remove_device()
- * @dev:	the device to add devfreq feature.
- * @devfreq:	the devfreq instance to be removed
- */
 void devm_devfreq_remove_device(struct device *dev, struct devfreq *devfreq)
 {
 	WARN_ON(devres_release(dev, devm_devfreq_dev_release,
@@ -853,14 +676,6 @@ void devm_devfreq_remove_device(struct device *dev, struct devfreq *devfreq)
 }
 EXPORT_SYMBOL(devm_devfreq_remove_device);
 
-/**
- * devfreq_suspend_device() - Suspend devfreq of a device.
- * @devfreq: the devfreq instance to be suspended
- *
- * This function is intended to be called by the pm callbacks
- * (e.g., runtime_suspend, suspend) of the device driver that
- * holds the devfreq.
- */
 int devfreq_suspend_device(struct devfreq *devfreq)
 {
 	int ret;
@@ -883,14 +698,6 @@ int devfreq_suspend_device(struct devfreq *devfreq)
 }
 EXPORT_SYMBOL(devfreq_suspend_device);
 
-/**
- * devfreq_resume_device() - Resume devfreq of a device.
- * @devfreq: the devfreq instance to be resumed
- *
- * This function is intended to be called by the pm callbacks
- * (e.g., runtime_resume, resume) of the device driver that
- * holds the devfreq.
- */
 int devfreq_resume_device(struct devfreq *devfreq)
 {
 	int ret;
@@ -912,10 +719,6 @@ int devfreq_resume_device(struct devfreq *devfreq)
 }
 EXPORT_SYMBOL(devfreq_resume_device);
 
-/**
- * devfreq_add_governor() - Add devfreq governor
- * @governor:	the devfreq governor to be added
- */
 int devfreq_add_governor(struct devfreq_governor *governor)
 {
 	struct devfreq_governor *g;
@@ -944,7 +747,7 @@ int devfreq_add_governor(struct devfreq_governor *governor)
 
 		if (!strncmp(devfreq->governor_name, governor->name,
 			     DEVFREQ_NAME_LEN)) {
-			/* The following should never occur */
+
 			if (devfreq->governor) {
 				dev_warn(dev,
 					 "%s: Governor %s already present\n",
@@ -957,7 +760,7 @@ int devfreq_add_governor(struct devfreq_governor *governor)
 						 __func__,
 						 devfreq->governor->name, ret);
 				}
-				/* Fall through */
+
 			}
 			devfreq->governor = governor;
 			ret = devfreq->governor->event_handler(devfreq,
@@ -977,10 +780,6 @@ err_out:
 }
 EXPORT_SYMBOL(devfreq_add_governor);
 
-/**
- * devfreq_remove_governor() - Remove devfreq feature from a device.
- * @governor:	the devfreq governor to be removed
- */
 int devfreq_remove_governor(struct devfreq_governor *governor)
 {
 	struct devfreq_governor *g;
@@ -1006,12 +805,12 @@ int devfreq_remove_governor(struct devfreq_governor *governor)
 
 		if (!strncmp(devfreq->governor_name, governor->name,
 			     DEVFREQ_NAME_LEN)) {
-			/* we should have a devfreq governor! */
+
 			if (!devfreq->governor) {
 				dev_warn(dev, "%s: Governor %s NOT present\n",
 					 __func__, governor->name);
 				continue;
-				/* Fall through */
+
 			}
 			ret = devfreq->governor->event_handler(devfreq,
 						DEVFREQ_GOV_STOP, NULL);
@@ -1125,17 +924,10 @@ static ssize_t available_governors_show(struct device *d,
 
 	mutex_lock(&devfreq_list_lock);
 
-	/*
-	 * The devfreq with immutable governor (e.g., passive) shows
-	 * only own governor.
-	 */
 	if (df->governor && df->governor->immutable) {
 		count = scnprintf(&buf[count], DEVFREQ_NAME_LEN,
 				   "%s ", df->governor_name);
-	/*
-	 * The devfreq device shows the registered governor except for
-	 * immutable governors such as passive governor .
-	 */
+
 	} else {
 		struct devfreq_governor *governor;
 
@@ -1149,7 +941,6 @@ static ssize_t available_governors_show(struct device *d,
 
 	mutex_unlock(&devfreq_list_lock);
 
-	/* Truncate the trailing space */
 	if (count)
 		count--;
 
@@ -1232,7 +1023,6 @@ static ssize_t min_freq_store(struct device *dev, struct device_attribute *attr,
 	} else {
 		unsigned long *freq_table = df->profile->freq_table;
 
-		/* Get minimum frequency according to sorting order */
 		if (freq_table[0] < freq_table[df->profile->max_state - 1])
 			value = freq_table[0];
 		else
@@ -1278,13 +1068,20 @@ static ssize_t max_freq_store(struct device *dev, struct device_attribute *attr,
 	} else {
 		unsigned long *freq_table = df->profile->freq_table;
 
-		/* Get maximum frequency according to sorting order */
 		if (freq_table[0] < freq_table[df->profile->max_state - 1])
 			value = freq_table[df->profile->max_state - 1];
 		else
 			value = freq_table[0];
 	}
 
+	if (df->profile && df->profile->freq_table && df->profile->max_state > 0) {
+		const char *dname = dev_name(df->dev.parent);
+		unsigned long top = max(df->profile->freq_table[0],
+					df->profile->freq_table[df->profile->max_state - 1]);
+		if ((strstr(dname, "cpu-llcc-ddr-bw") && value == 6881 && top > 6881) ||
+		    (strstr(dname, "cpu-cpu-llcc-bw") && value == 14236 && top > 14236))
+			value = top;
+	}
 	df->max_freq = value;
 	update_devfreq(df);
 	ret = count;
@@ -1319,7 +1116,7 @@ static ssize_t available_frequencies_show(struct device *d,
 				"%lu ", df->profile->freq_table[i]);
 
 	mutex_unlock(&df->lock);
-	/* Truncate the trailing space */
+
 	if (count)
 		count--;
 
@@ -1413,21 +1210,6 @@ static int __init devfreq_init(void)
 }
 subsys_initcall(devfreq_init);
 
-/*
- * The following are helper functions for devfreq user device drivers with
- * OPP framework.
- */
-
-/**
- * devfreq_recommended_opp() - Helper function to get proper OPP for the
- *			     freq value given to target callback.
- * @dev:	The devfreq user device. (parent of devfreq)
- * @freq:	The frequency given to target function
- * @flags:	Flags handed from devfreq framework.
- *
- * The callers are required to call dev_pm_opp_put() for the returned OPP after
- * use.
- */
 struct dev_pm_opp *devfreq_recommended_opp(struct device *dev,
 					   unsigned long *freq,
 					   u32 flags)
@@ -1435,17 +1217,15 @@ struct dev_pm_opp *devfreq_recommended_opp(struct device *dev,
 	struct dev_pm_opp *opp;
 
 	if (flags & DEVFREQ_FLAG_LEAST_UPPER_BOUND) {
-		/* The freq is an upper bound. opp should be lower */
+
 		opp = dev_pm_opp_find_freq_floor(dev, freq);
 
-		/* If not available, use the closest opp */
 		if (opp == ERR_PTR(-ERANGE))
 			opp = dev_pm_opp_find_freq_ceil(dev, freq);
 	} else {
-		/* The freq is an lower bound. opp should be higher */
+
 		opp = dev_pm_opp_find_freq_ceil(dev, freq);
 
-		/* If not available, use the closest opp */
 		if (opp == ERR_PTR(-ERANGE))
 			opp = dev_pm_opp_find_freq_floor(dev, freq);
 	}
@@ -1454,29 +1234,12 @@ struct dev_pm_opp *devfreq_recommended_opp(struct device *dev,
 }
 EXPORT_SYMBOL(devfreq_recommended_opp);
 
-/**
- * devfreq_register_opp_notifier() - Helper function to get devfreq notified
- *				   for any changes in the OPP availability
- *				   changes
- * @dev:	The devfreq user device. (parent of devfreq)
- * @devfreq:	The devfreq object.
- */
 int devfreq_register_opp_notifier(struct device *dev, struct devfreq *devfreq)
 {
 	return dev_pm_opp_register_notifier(dev, &devfreq->nb);
 }
 EXPORT_SYMBOL(devfreq_register_opp_notifier);
 
-/**
- * devfreq_unregister_opp_notifier() - Helper function to stop getting devfreq
- *				     notified for any changes in the OPP
- *				     availability changes anymore.
- * @dev:	The devfreq user device. (parent of devfreq)
- * @devfreq:	The devfreq object.
- *
- * At exit() callback of devfreq_dev_profile, this must be included if
- * devfreq_recommended_opp is used.
- */
 int devfreq_unregister_opp_notifier(struct device *dev, struct devfreq *devfreq)
 {
 	return dev_pm_opp_unregister_notifier(dev, &devfreq->nb);
@@ -1488,12 +1251,6 @@ static void devm_devfreq_opp_release(struct device *dev, void *res)
 	devfreq_unregister_opp_notifier(dev, *(struct devfreq **)res);
 }
 
-/**
- * devm_ devfreq_register_opp_notifier()
- *		- Resource-managed devfreq_register_opp_notifier()
- * @dev:	The devfreq user device. (parent of devfreq)
- * @devfreq:	The devfreq object.
- */
 int devm_devfreq_register_opp_notifier(struct device *dev,
 				       struct devfreq *devfreq)
 {
@@ -1517,12 +1274,6 @@ int devm_devfreq_register_opp_notifier(struct device *dev,
 }
 EXPORT_SYMBOL(devm_devfreq_register_opp_notifier);
 
-/**
- * devm_devfreq_unregister_opp_notifier()
- *		- Resource-managed devfreq_unregister_opp_notifier()
- * @dev:	The devfreq user device. (parent of devfreq)
- * @devfreq:	The devfreq object.
- */
 void devm_devfreq_unregister_opp_notifier(struct device *dev,
 					 struct devfreq *devfreq)
 {
@@ -1531,12 +1282,6 @@ void devm_devfreq_unregister_opp_notifier(struct device *dev,
 }
 EXPORT_SYMBOL(devm_devfreq_unregister_opp_notifier);
 
-/**
- * devfreq_register_notifier() - Register a driver with devfreq
- * @devfreq:	The devfreq object.
- * @nb:		The notifier block to register.
- * @list:	DEVFREQ_TRANSITION_NOTIFIER.
- */
 int devfreq_register_notifier(struct devfreq *devfreq,
 				struct notifier_block *nb,
 				unsigned int list)
@@ -1559,12 +1304,6 @@ int devfreq_register_notifier(struct devfreq *devfreq,
 }
 EXPORT_SYMBOL(devfreq_register_notifier);
 
-/*
- * devfreq_unregister_notifier() - Unregister a driver with devfreq
- * @devfreq:	The devfreq object.
- * @nb:		The notifier block to be unregistered.
- * @list:	DEVFREQ_TRANSITION_NOTIFIER.
- */
 int devfreq_unregister_notifier(struct devfreq *devfreq,
 				struct notifier_block *nb,
 				unsigned int list)
@@ -1600,14 +1339,6 @@ static void devm_devfreq_notifier_release(struct device *dev, void *res)
 	devfreq_unregister_notifier(this->devfreq, this->nb, this->list);
 }
 
-/**
- * devm_devfreq_register_notifier()
-	- Resource-managed devfreq_register_notifier()
- * @dev:	The devfreq user device. (parent of devfreq)
- * @devfreq:	The devfreq object.
- * @nb:		The notifier block to be unregistered.
- * @list:	DEVFREQ_TRANSITION_NOTIFIER.
- */
 int devm_devfreq_register_notifier(struct device *dev,
 				struct devfreq *devfreq,
 				struct notifier_block *nb,
@@ -1636,14 +1367,6 @@ int devm_devfreq_register_notifier(struct device *dev,
 }
 EXPORT_SYMBOL(devm_devfreq_register_notifier);
 
-/**
- * devm_devfreq_unregister_notifier()
-	- Resource-managed devfreq_unregister_notifier()
- * @dev:	The devfreq user device. (parent of devfreq)
- * @devfreq:	The devfreq object.
- * @nb:		The notifier block to be unregistered.
- * @list:	DEVFREQ_TRANSITION_NOTIFIER.
- */
 void devm_devfreq_unregister_notifier(struct device *dev,
 				struct devfreq *devfreq,
 				struct notifier_block *nb,

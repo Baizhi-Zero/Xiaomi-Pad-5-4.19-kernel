@@ -1,3 +1,4 @@
+ccflags-y += -O2 -march=armv8.2-a+nolse
 # SPDX-License-Identifier: GPL-2.0-only
 ccflags-y += -I$(src)
 

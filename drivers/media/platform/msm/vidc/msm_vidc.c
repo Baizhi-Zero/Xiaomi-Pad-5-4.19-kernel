@@ -1,16 +1,3 @@
-/* Copyright (c) 2012-2021, The Linux Foundation. All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 and
- * only version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- */
-
 #include <linux/dma-direction.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
@@ -521,9 +508,9 @@ int msm_vidc_qbuf(void *instance, struct v4l2_buffer *b)
 		return -EINVAL;
 	}
 
-	if (!IS_ALIGNED(b->m.planes[0].length, SZ_4K)) {
-		dprintk(VIDC_ERR, "qbuf: %x: buffer size not 4K aligned - %u\n",
-			hash32_ptr(inst->session), b->m.planes[0].length);
+	if (!b->m.planes[0].length) {
+		dprintk(VIDC_ERR, "qbuf: %x: zero buffer size\n",
+			hash32_ptr(inst->session));
 		return -EINVAL;
 	}
 
@@ -547,7 +534,6 @@ int msm_vidc_qbuf(void *instance, struct v4l2_buffer *b)
 		b->m.planes[i].data_offset = b->m.planes[i].reserved[1];
 	}
 
-	/* Compression ratio is valid only for Encoder YUV buffers. */
 	if (inst->session_type == MSM_VIDC_ENCODER &&
 			b->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
 		cr = b->m.planes[0].reserved[2];
@@ -876,7 +862,6 @@ static inline int msm_vidc_verify_buffer_counts(struct msm_vidc_inst *inst)
 {
 	int rc = 0, i = 0;
 
-	/* For decoder No need to sanity till LOAD_RESOURCES */
 	if (inst->session_type == MSM_VIDC_DECODER &&
 			(inst->state < MSM_VIDC_LOAD_RESOURCES_DONE ||
 			inst->state >= MSM_VIDC_RELEASE_RESOURCES_DONE)) {
@@ -990,7 +975,6 @@ int msm_vidc_set_internal_config(struct msm_vidc_inst *inst)
 		inst->clk_data.low_latency_mode = latency.enable;
 	}
 
-	/* Update Slice Config */
 	slice_mode =  msm_comm_g_ctrl_for_id(inst,
 		 V4L2_CID_MPEG_VIDEO_MULTI_SLICE_MODE);
 
@@ -1053,7 +1037,6 @@ static int msm_vidc_set_rotation(struct msm_vidc_inst *inst)
 
 	hdev = inst->core->device;
 
-	/* Set rotation and flip first */
 	value = msm_comm_g_ctrl_for_id(inst, V4L2_CID_ROTATE);
 	if (value < 0) {
 		dprintk(VIDC_ERR, "Get control for rotation failed\n");
@@ -1076,7 +1059,6 @@ static int msm_vidc_set_rotation(struct msm_vidc_inst *inst)
 		return rc;
 	}
 
-	/* flip the output resolution if required */
 	if (vpe_rotation.rotate == 90 || vpe_rotation.rotate == 270) {
 		frame_sz.buffer_type = HAL_BUFFER_OUTPUT;
 		frame_sz.width = inst->prop.height[CAPTURE_PORT];
@@ -1118,7 +1100,7 @@ static inline int start_streaming(struct msm_vidc_inst *inst)
 
 	rc_mode =  msm_comm_g_ctrl_for_id(inst,
 		V4L2_CID_MPEG_VIDEO_BITRATE_MODE);
-	/* HEIC HW/FWK tiling encode is supported only for CQ RC mode */
+
 	if (rc_mode == V4L2_MPEG_VIDEO_BITRATE_MODE_CQ) {
 		if (!heic_encode_session_supported(inst)) {
 			dprintk(VIDC_ERR,
@@ -1140,7 +1122,6 @@ static inline int start_streaming(struct msm_vidc_inst *inst)
 			&enable);
 	}
 
-	/* Check if current session is under HW capability */
 	rc = msm_vidc_check_session_supported(inst);
 	if (rc) {
 		dprintk(VIDC_ERR,
@@ -1162,7 +1143,6 @@ static inline int start_streaming(struct msm_vidc_inst *inst)
 		goto fail_start;
 	}
 
-	/* Decide work route for current session */
 	rc = call_core_op(inst->core, decide_work_route, inst);
 	if (rc) {
 		dprintk(VIDC_ERR,
@@ -1170,7 +1150,6 @@ static inline int start_streaming(struct msm_vidc_inst *inst)
 		goto fail_start;
 	}
 
-	/* Decide work mode for current session */
 	rc = call_core_op(inst->core, decide_work_mode, inst);
 	if (rc) {
 		dprintk(VIDC_ERR,
@@ -1185,7 +1164,6 @@ static inline int start_streaming(struct msm_vidc_inst *inst)
 			"inst(%pK) setting turbo mode ");
 	}
 
-	/* Assign Core and LP mode for current session */
 	rc = msm_vidc_decide_core_and_power_mode(inst);
 	if (rc) {
 		dprintk(VIDC_ERR,
@@ -1207,7 +1185,6 @@ static inline int start_streaming(struct msm_vidc_inst *inst)
 			inst->session, HAL_PARAM_BUFFER_SIZE_MINIMUM,
 			&b);
 
-	/* Verify if buffer counts are correct */
 	rc = msm_vidc_verify_buffer_counts(inst);
 	if (rc) {
 		dprintk(VIDC_ERR,
@@ -1224,7 +1201,7 @@ static inline int start_streaming(struct msm_vidc_inst *inst)
 			dprintk(VIDC_ERR, "Buffer requirements failed\n");
 			goto fail_start;
 		}
-		/* For DPB buffers, Always use min count */
+
 		rc = msm_comm_set_buffer_count(inst,
 			bufreq->buffer_count_min,
 			bufreq->buffer_count_min,
@@ -1276,16 +1253,6 @@ static inline int start_streaming(struct msm_vidc_inst *inst)
 
 	msm_dcvs_try_enable(inst);
 
-	/*
-	 * For seq_changed_insufficient, driver should set session_continue
-	 * to firmware after the following sequence
-	 * - driver raises insufficient event to v4l2 client
-	 * - all output buffers have been flushed and freed
-	 * - v4l2 client queries buffer requirements and splits/combines OPB-DPB
-	 * - v4l2 client sets new set of buffers to firmware
-	 * - v4l2 client issues CONTINUE to firmware to resume decoding of
-	 *   submitted ETBs.
-	 */
 	rc = msm_comm_session_continue(inst);
 	if (rc)
 		goto fail_start;
@@ -1383,10 +1350,7 @@ stream_start_failed:
 					list) {
 			if (temp->vvb.vb2_buf.type != q->type)
 				continue;
-			/*
-			 * queued_list lock is already acquired before
-			 * vb2_stream so no need to acquire it again.
-			 */
+
 			list_for_each_entry(vb, &q->queued_list, queued_entry) {
 				if (msm_comm_compare_vb2_planes(inst, temp,
 						vb)) {
@@ -1473,11 +1437,7 @@ static int msm_vidc_queue_buf(struct msm_vidc_inst *inst,
 
 	mbuf = msm_comm_get_vidc_buffer(inst, vb2);
 	if (IS_ERR_OR_NULL(mbuf)) {
-		/*
-		 * if the buffer has RBR_PENDING flag (-EEXIST) then don't queue
-		 * it now, it will be queued via msm_comm_qbuf_rbr() as part of
-		 * RBR event processing.
-		 */
+
 		if (PTR_ERR(mbuf) == -EEXIST)
 			return 0;
 		dprintk(VIDC_ERR, "%s: failed to get vidc-buf\n", __func__);
@@ -1515,10 +1475,7 @@ static int msm_vidc_queue_buf_decode_batch(struct msm_vidc_inst *inst,
 		dprintk(VIDC_ERR, "%s: mbuf not found\n", __func__);
 		return -EINVAL;
 	}
-	/*
-	 * If this buffer has RBR_EPNDING then it will not be queued
-	 * but it may trigger full batch queuing in below function.
-	 */
+
 	rc = msm_comm_qbuf_decode_batch(inst, mbuf);
 	if (rc)
 		dprintk(VIDC_ERR, "%s: failed qbuf\n", __func__);
@@ -1828,10 +1785,7 @@ static int try_get_ctrl(struct msm_vidc_inst *inst, struct v4l2_ctrl *ctrl)
 			V4L2_CID_MPEG_VIDC_VIDEO_ROI_TYPE_2BYTE;
 		break;
 	default:
-		/*
-		 * Other controls aren't really volatile, shouldn't need to
-		 * modify ctrl->value
-		 */
+
 		break;
 	}
 
@@ -2176,7 +2130,7 @@ int msm_vidc_destroy(struct msm_vidc_inst *inst)
 	core = inst->core;
 
 	mutex_lock(&core->lock);
-	/* inst->list lives in core->instances */
+
 	list_del(&inst->list);
 	mutex_unlock(&core->lock);
 
@@ -2231,20 +2185,12 @@ int msm_vidc_close(void *instance)
 		return -EINVAL;
 	}
 
-	/*
-	 * Make sure that HW stop working on these buffers that
-	 * we are going to free.
-	 */
 	rc = msm_comm_try_state(inst, MSM_VIDC_RELEASE_RESOURCES_DONE);
 	if (rc)
 		dprintk(VIDC_ERR,
 			"Failed to move inst %pK to rel resource done state\n",
 			inst);
 
-	/*
-	 * deinit instance after REL_RES_DONE to ensure hardware
-	 * released all buffers.
-	 */
 	if (inst->session_type == MSM_VIDC_CVP)
 		msm_cvp_inst_deinit(inst);
 
