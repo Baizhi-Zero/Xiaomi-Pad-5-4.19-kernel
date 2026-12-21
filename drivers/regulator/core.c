@@ -4488,7 +4488,13 @@ static int regulator_late_cleanup(struct device *dev, void *data)
 		goto unlock;
 
 	if (have_full_constraints()) {
-		ret = 0;
+		if (rdev->desc && rdev->desc->name &&
+		    !strcmp(rdev->desc->name, "disp_vddio_vreg")) {
+			ret = 0;
+		} else {
+			rdev_info(rdev, "disabling\n");
+			ret = _regulator_do_disable(rdev);
+		}
 		if (ret != 0)
 			rdev_err(rdev, "couldn't disable: %d\n", ret);
 	} else {
