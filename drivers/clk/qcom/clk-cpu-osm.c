@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
+ */
+
 #define pr_fmt(fmt) "clk: %s: " fmt, __func__
 
 #include <linux/debugfs.h>
@@ -129,6 +134,10 @@ static long clk_osm_round_rate(struct clk_hw *hw, unsigned long rate,
 	if (!hw)
 		return -EINVAL;
 
+	/*
+	 * If the rate passed in is 0, return the first frequency in the
+	 * FMAX table.
+	 */
 	if (!rate)
 		return hw->init->rate_max[0];
 
@@ -216,6 +225,7 @@ static int l3_clk_set_rate(struct clk_hw *hw, unsigned long rate,
 		return -EINVAL;
 	}
 
+	/* Convert rate to table index */
 	index = clk_osm_search_table(cpuclk->osm_table,
 				     cpuclk->num_entries, r_rate);
 	if (index < 0) {
@@ -226,6 +236,7 @@ static int l3_clk_set_rate(struct clk_hw *hw, unsigned long rate,
 
 	clk_osm_write_reg(cpuclk, index, DCVS_PERF_STATE_DESIRED_REG(0));
 
+	/* Make sure the write goes through before proceeding */
 	clk_osm_mb(cpuclk);
 
 	return 0;
@@ -245,8 +256,10 @@ static unsigned long l3_clk_recalc_rate(struct clk_hw *hw,
 	pr_debug("%s: Index %d, freq %ld\n", __func__, index,
 				cpuclk->osm_table[index].frequency);
 
+	/* Convert index to frequency */
 	return cpuclk->osm_table[index].frequency;
 }
+
 
 const static struct clk_ops clk_ops_l3_osm = {
 	.round_rate = clk_osm_round_rate,
@@ -533,11 +546,15 @@ static struct clk_osm *osm_configure_policy(struct cpufreq_policy *policy)
 	if (!c_parent)
 		return NULL;
 
+	/*
+	 * Don't put any other CPUs into the policy if we're doing
+	 * per_core_dcvs
+	 */
 	if (to_clk_osm(c_parent)->per_core_dcvs)
 		return c;
 
 	first = c;
-
+	/* Find CPUs that share the same clock domain */
 	for_each_possible_cpu(cpu) {
 		n = logical_cpu_to_clk(cpu);
 		if (!n)
@@ -562,6 +579,7 @@ osm_set_index(struct clk_osm *c, unsigned int index, unsigned int num)
 {
 	clk_osm_write_reg(c, index, DCVS_PERF_STATE_DESIRED_REG(num));
 
+	/* Make sure the write goes through before proceeding */
 	clk_osm_mb(c);
 }
 
@@ -642,6 +660,7 @@ static int osm_cpufreq_cpu_init(struct cpufreq_policy *policy)
 		lval = data & GENMASK(7, 0);
 		core_count = CORE_COUNT_VAL(data);
 
+		/* Save the frequencies in terms of KHz */
 		if (!src)
 			table[i].frequency = OSM_INIT_RATE / 1000;
 		else
@@ -651,6 +670,7 @@ static int osm_cpufreq_cpu_init(struct cpufreq_policy *policy)
 		if (core_count == SINGLE_CORE_COUNT)
 			table[i].frequency = CPUFREQ_ENTRY_INVALID;
 
+		/* Two of the same frequencies means end of table */
 		if (i > 0 && table[i - 1].driver_data == table[i].driver_data) {
 			struct cpufreq_frequency_table *prev = &table[i - 1];
 
@@ -708,7 +728,7 @@ static u32 find_voltage(struct clk_osm *c, unsigned long rate)
 
 	for (i = 0; i < entries; i++) {
 		if (rate == table[i].frequency) {
-
+			/* OPP table voltages have units of mV */
 			return table[i].open_loop_volt * 1000;
 		}
 	}
@@ -742,6 +762,12 @@ static int add_opp(struct clk_osm *c, struct device **device_list, int count)
 			}
 		}
 
+		/*
+		 * Print the OPP pair for the lowest and highest frequency for
+		 * each device that we're populating. This is important since
+		 * this information will be used by thermal mitigation and the
+		 * scheduler.
+		 */
 		if (rate == min_rate) {
 			for (i = 0; i < count; i++) {
 				pr_info("Set OPP pair (%lu Hz, %d uv) on %s\n",
@@ -865,13 +891,16 @@ static u64 clk_osm_get_cpu_cycle_counter(int cpu)
 	parent = to_clk_osm(clk_hw_get_parent(&c->hw));
 
 	spin_lock_irqsave(&parent->lock, flags);
-
+	/*
+	 * Use core 0's copy as proxy for the whole cluster when per
+	 * core DCVS is disabled.
+	 */
 	core_num = parent->per_core_dcvs ? c->core_num : 0;
 	val = clk_osm_read_reg_no_log(parent,
 				OSM_CYCLE_COUNTER_STATUS_REG(core_num));
 
 	if (val < c->prev_cycle_counter) {
-
+		/* Handle counter overflow */
 		c->total_cycle_counter += UINT_MAX -
 			c->prev_cycle_counter + val;
 		c->prev_cycle_counter = val;
@@ -1110,6 +1139,7 @@ static int clk_cpu_osm_driver_probe(struct platform_device *pdev)
 		return rc;
 	}
 
+	/* Check if per-core DCVS is enabled/not */
 	val = clk_osm_read_reg(&pwrcl_clk, CORE_DCVS_CTRL);
 	if (val & BIT(0))
 		pwrcl_clk.per_core_dcvs = true;
@@ -1158,6 +1188,7 @@ static int clk_cpu_osm_driver_probe(struct platform_device *pdev)
 	if (!is_trinket)
 		spin_lock_init(&perfpcl_clk.lock);
 
+	/* Register OSM l3, pwr and perf clocks with Clock Framework */
 	for (i = 0; i < num_clks; i++) {
 		if (!osm_qcom_clk_hws[i])
 			continue;
@@ -1214,7 +1245,7 @@ clk_err:
 exit:
 	dev_err(&pdev->dev, "OSM CPUFreq driver failed to initialize, rc=%d\n",
 		rc);
-	return rc;
+	panic("Unable to Setup OSM CPUFreq");
 }
 
 static const struct of_device_id match_table[] = {

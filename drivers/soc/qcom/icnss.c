@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) 2015-2021, The Linux Foundation. All rights reserved.
+ */
+
 #define pr_fmt(fmt) "icnss: " fmt
 
 #include <linux/of_address.h>
@@ -718,6 +723,7 @@ int icnss_power_off(struct device *dev)
 }
 EXPORT_SYMBOL(icnss_power_off);
 
+
 static irqreturn_t fw_error_fatal_handler(int irq, void *ctx)
 {
 	struct icnss_priv *priv = ctx;
@@ -849,6 +855,7 @@ int icnss_call_driver_uevent(struct icnss_priv *priv,
 
 	return priv->ops->uevent(&priv->pdev->dev, &uevent_data);
 }
+
 
 static int icnss_get_phone_power(struct icnss_priv *priv, uint64_t *result_uv)
 {
@@ -1282,6 +1289,7 @@ out:
 	return ret;
 }
 
+
 static int icnss_driver_event_fw_ready_ind(void *data)
 {
 	int ret = 0;
@@ -1423,6 +1431,7 @@ int icnss_update_hang_event_data(struct icnss_priv *priv,
 	if (!priv->hang_event_data)
 		return -ENOMEM;
 
+	// Update the hang event params
 	hang_data->hang_event_data = priv->hang_event_data;
 	hang_data->hang_event_data_len = priv->hang_event_data_len;
 
@@ -1982,6 +1991,7 @@ out:
 	return NOTIFY_OK;
 }
 
+
 static int icnss_pd_restart_enable(struct icnss_priv *priv)
 {
 	int ret;
@@ -2008,6 +2018,7 @@ out:
 	return ret;
 
 }
+
 
 static int icnss_enable_recovery(struct icnss_priv *priv)
 {
@@ -2586,6 +2597,9 @@ int icnss_trigger_recovery(struct device *dev)
 	icnss_pr_warn("Initiate PD restart at WLAN FW, state: 0x%lx\n",
 		      priv->state);
 
+	/*
+	 * Initiate PDR, required only for the first instance
+	 */
 	ret = service_notif_pd_restart(priv->service_notifier[0].name,
 		priv->service_notifier[0].instance_id);
 
@@ -3658,10 +3672,7 @@ static int icnss_resource_parse(struct icnss_priv *priv)
 			goto out;
 	}
 
-	if (of_property_read_bool(pdev->dev.of_node, "qcom,hyp_enabled") ||
-	    (!of_property_read_bool(pdev->dev.of_node, "qcom,hyp_disabled") &&
-	     of_property_match_string(pdev->dev.of_node, "reg-names",
-				      "smmu_iova_base") >= 0))
+	if (of_property_read_bool(pdev->dev.of_node, "qcom,hyp_enabled"))
 		priv->is_hyp_enabled = true;
 
 	icnss_pr_dbg("Hypervisor enabled = %d\n", priv->is_hyp_enabled);
@@ -3777,15 +3788,6 @@ static int icnss_smmu_dt_parse(struct icnss_priv *priv)
 					 "qcom,iommu-dma-addr-pool",
 					 addr_win,
 					 ARRAY_SIZE(addr_win));
-	if (ret) {
-		res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
-						   "smmu_iova_base");
-		if (res) {
-			addr_win[0] = res->start;
-			addr_win[1] = resource_size(res);
-			ret = 0;
-		}
-	}
 
 	if (ret) {
 		icnss_pr_err("SMMU IOVA base not found\n");
@@ -4110,6 +4112,7 @@ static void __exit icnss_exit(void)
 	ipc_log_context_destroy(icnss_ipc_log_long_context);
 	icnss_ipc_log_long_context = NULL;
 }
+
 
 module_init(icnss_initialize);
 module_exit(icnss_exit);

@@ -1,8 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
-/*
- * Copyright (c) 2015-2019, The Linux Foundation. All rights reserved.
- */
-
 #define pr_fmt(fmt) "mem_lat: " fmt
 
 #include <linux/kernel.h>
@@ -266,13 +261,6 @@ static int devfreq_memlat_get_freq(struct devfreq *df,
 	unsigned long max_freq = 0;
 	unsigned int ratio;
 
-	/*
-	 * node->resume_freq is set to 0 at the end of resume (after the update)
-	 * and is set to df->prev_freq at the end of suspend (after the update).
-	 * This function will be called as part of the update_devfreq call in
-	 * both scenarios. As a result, this block will cause a 0 vote during
-	 * suspend and a vote for df->prev_freq during resume.
-	 */
 	if (!node->mon_started) {
 		*freq = node->resume_freq;
 		return 0;
@@ -497,6 +485,10 @@ static struct memlat_node *register_common(struct device *dev,
 		return ERR_PTR(-ENOMEM);
 
 	node->ratio_ceil = 10;
+	if (hw->of_node)
+		of_property_read_u32(hw->of_node, "qcom,ratio-ceil", &node->ratio_ceil);
+	else if (hw->dev && hw->dev->of_node)
+		of_property_read_u32(hw->dev->of_node, "qcom,ratio-ceil", &node->ratio_ceil);
 	node->wb_pct_thres = 100;
 	node->wb_filter_ratio = 25000;
 	node->hw = hw;

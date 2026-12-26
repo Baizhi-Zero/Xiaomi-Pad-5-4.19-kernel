@@ -560,16 +560,8 @@ static int setup_volt_dependency_tbl(uint32_t *votes,
 			}
 		}
 
-		if (!found_match) {
-			if (pri_rail->num > 0) {
-				k = pri_rail->num - 1;
-				cur_vlvl = pri_rail->val[k];
-				pr_warn("kgsl-gmu: clamped vlvl %u -> %u\n",
-					vlvl[i], cur_vlvl);
-			} else {
-				return -EINVAL;
-			}
-		}
+		if (!found_match)
+			return -EINVAL;
 
 		for (j = 0; j < sec_rail->num; j++) {
 			if (sec_rail->val[j] >= cur_vlvl ||
@@ -1129,7 +1121,8 @@ static void gmu_acd_probe(struct kgsl_device *device, struct gmu_device *gmu,
 	for (i = 0, cmd_idx = 0; i < numlvl; i++) {
 		acd_level = pwr->pwrlevels[numlvl - i - 1].acd_level;
 #if defined(CONFIG_ARCH_SM8150)
-		if (acd_level[0] && acd_level[1]) {
+		if (acd_level[0] && acd_level[1] &&
+		    cmd_idx + 2 <= MAX_ACD_NUM_LEVELS * MAX_ACD_STRIDE) {
 			cmd->enable_by_level |= (1 << i);
 			cmd->data[cmd_idx++] = acd_level[0];
 			cmd->data[cmd_idx++] = acd_level[1];

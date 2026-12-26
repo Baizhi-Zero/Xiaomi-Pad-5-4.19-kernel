@@ -1,8 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
-/*
- * Copyright (c) 2018-2019 The Linux Foundation. All rights reserved.
- */
-
 #define pr_fmt(fmt) "governor_cdspl3: " fmt
 
 #include <linux/types.h>
@@ -64,15 +59,11 @@ static int gov_start(struct devfreq *df)
 
 	p_me.df = df;
 	p_me.l3_freq_hz = 0;
-	/*
-	 * Trigger an update to set the target frequency
-	 */
+
 	mutex_lock(&df->lock);
 	ret = update_devfreq(df);
 	mutex_unlock(&df->lock);
-	/*
-	 * Send governor start message to CDSP RM driver
-	 */
+
 	cdsprm_register_cdspl3gov(&cdsprm);
 
 	return ret;
@@ -82,9 +73,7 @@ static int gov_stop(struct devfreq *df)
 {
 	p_me.df = 0;
 	p_me.l3_freq_hz = 0;
-	/*
-	 * Send governor stop message to CDSP RM driver
-	 */
+
 	cdsprm_unregister_cdspl3gov();
 	return 0;
 }
@@ -135,6 +124,8 @@ static int cdsp_l3_driver_probe(struct platform_device *pdev)
 	if (ret)
 		dev_err(dev, "Failed registering CDSP L3 requests %d\n",
 			ret);
+	else
+		devfreq_schedule_late_governors();
 	return ret;
 }
 

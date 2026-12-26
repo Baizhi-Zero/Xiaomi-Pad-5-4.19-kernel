@@ -1,0 +1,210 @@
+/dts-v1/;
+
+#include "sm8150-v2.dtsi"
+
+/ {
+	model = "Qualcomm Technologies, Inc. SM8150 v2 SoC";
+	compatible = "qcom,sm8150";
+	qcom,msm-id = <339 0x20000>;
+	qcom,pmic-name = "PM8150";
+	qcom,board-id = <0 0>;
+};
+
+&reserved_memory {
+	xbl_dump_mem: xbl_dump_mem@85d00000 {
+		no-map;
+		reg = <0x0 0x85d00000 0x0 0x100000>;
+	};
+
+	ramdump_fb_mem: ramdump_fb_region@af000000 {
+		compatible = "removed-dma-pool";
+		no-map;
+		reg = <0x0 0xaf000000 0x0 0x1000000>;
+	};
+};
+
+&pil_adsp_mem {
+	reg = <0x0 0x8be00000 0x0 0x2200000>;
+};
+
+&pil_modem_mem {
+	reg = <0x0 0x8e000000 0x0 0x9600000>;
+};
+
+&pil_video_mem {
+	reg = <0x0 0x97600000 0x0 0x500000>;
+};
+
+&pil_slpi_mem {
+	reg = <0x0 0x97b00000 0x0 0x1400000>;
+};
+
+&pil_ipa_fw_mem {
+	reg = <0x0 0x98f00000 0x0 0x10000>;
+};
+
+&pil_ipa_gsi_mem {
+	reg = <0x0 0x98f10000 0x0 0x5000>;
+};
+
+&pil_gpu_mem {
+	reg = <0x0 0x98f15000 0x0 0x2000>;
+};
+
+&pil_spss_mem {
+	reg = <0x0 0x99000000 0x0 0x100000>;
+};
+
+&pil_cdsp_mem {
+	reg = <0x0 0x99100000 0x0 0x1400000>;
+};
+
+&qcom_seecom {
+	reg = <0x87900000 0x3e00000>;
+};
+
+&qcom_smcinvoke {
+	reg = <0x87900000 0x3e00000>;
+};
+
+&soc {
+	qcom,rmtfs_sharedmem@0 {
+		reg = <0x0 0x300000>;
+	};
+};
+
+&gpu_opp_table_v2 {
+	opp-692000000 {
+		opp-hz = /bits/ 64 <692000000>;
+		opp-microvolt = <RPMH_REGULATOR_LEVEL_TURBO_L1>;
+	};
+
+	opp-685000000 {
+		opp-hz = /bits/ 64 <685000000>;
+		opp-microvolt = <RPMH_REGULATOR_LEVEL_TURBO>;
+	};
+};
+
+&msm_gpu {
+	qcom,gpu-pwrlevel-bins {
+		/delete-node/ qcom,gpu-pwrlevels-1;
+
+		qcom,gpu-pwrlevels-1 {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			qcom,speed-bin = <1>;
+			qcom,initial-pwrlevel = <7>;
+			qcom,throttle-pwrlevel = <0>;
+
+			qcom,gpu-pwrlevel@0 {
+				reg = <0>;
+				qcom,gpu-freq = <692000000>;
+				qcom,bus-freq = <11>;
+				qcom,bus-min = <11>;
+				qcom,bus-max = <11>;
+				qcom,acd-level = <0x802d5ffd 0x00005411>;
+			};
+
+			qcom,gpu-pwrlevel@1 {
+				reg = <1>;
+				qcom,gpu-freq = <685000000>;
+				qcom,bus-freq = <11>;
+				qcom,bus-min = <11>;
+				qcom,bus-max = <11>;
+				qcom,acd-level = <0x802d5ffd 0x00005411>;
+			};
+
+			qcom,gpu-pwrlevel@2 {
+				reg = <2>;
+				qcom,gpu-freq = <675000000>;
+				qcom,bus-freq = <11>;
+				qcom,bus-min = <11>;
+				qcom,bus-max = <11>;
+				qcom,acd-level = <0x802d5ffd 0x00005411>;
+			};
+
+			qcom,gpu-pwrlevel@3 {
+				reg = <3>;
+				qcom,gpu-freq = <585000000>;
+				qcom,bus-freq = <11>;
+				qcom,bus-min = <10>;
+				qcom,bus-max = <11>;
+				qcom,acd-level = <0x802d5ffd 0x00005411>;
+			};
+
+			qcom,gpu-pwrlevel@4 {
+				reg = <4>;
+				qcom,gpu-freq = <499200000>;
+				qcom,bus-freq = <9>;
+				qcom,bus-min = <8>;
+				qcom,bus-max = <11>;
+				qcom,acd-level = <0xa02d5ffd 0x00006011>;
+			};
+
+			qcom,gpu-pwrlevel@5 {
+				reg = <5>;
+				qcom,gpu-freq = <427000000>;
+				qcom,bus-freq = <6>;
+				qcom,bus-min = <5>;
+				qcom,bus-max = <9>;
+				qcom,acd-level = <0xa02d5ffd 0x00006111>;
+			};
+
+			qcom,gpu-pwrlevel@6 {
+				reg = <6>;
+				qcom,gpu-freq = <345000000>;
+				qcom,bus-freq = <4>;
+				qcom,bus-min = <3>;
+				qcom,bus-max = <5>;
+			};
+
+			qcom,gpu-pwrlevel@7 {
+				reg = <7>;
+				qcom,gpu-freq = <257000000>;
+				qcom,bus-freq = <3>;
+				qcom,bus-min = <2>;
+				qcom,bus-max = <4>;
+			};
+
+			qcom,gpu-pwrlevel@8 {
+				reg = <8>;
+				qcom,gpu-freq = <0>;
+				qcom,bus-freq = <0>;
+				qcom,bus-min = <0>;
+				qcom,bus-max = <0>;
+			};
+		};
+	};
+};
+
+&cpu0_cpu_l3_lat {
+	qcom,devfreq-name = "soc:qcom,cpu0-cpu-l3-lat";
+	qcom,late-governor = "mem_latency";
+	qcom,polling-ms = <10>;
+	qcom,ratio-ceil = <4000>;
+};
+
+&cpu4_cpu_l3_lat {
+	qcom,devfreq-name = "soc:qcom,cpu4-cpu-l3-lat";
+	qcom,late-governor = "mem_latency";
+	qcom,polling-ms = <10>;
+	qcom,ratio-ceil = <4000>;
+};
+
+&cpu7_cpu_l3_lat {
+	qcom,devfreq-name = "soc:qcom,cpu7-cpu-l3-lat";
+	qcom,late-governor = "mem_latency";
+	qcom,polling-ms = <10>;
+	qcom,ratio-ceil = <20000>;
+};
+
+&cdsp_cdsp_l3_lat {
+	qcom,devfreq-name = "soc:qcom,cdsp-cdsp-l3-lat";
+	qcom,late-governor = "cdspl3";
+};
+
+&pcie0 {
+	/delete-property/ wake-gpio;
+	/delete-property/ perst-gpio;
+};

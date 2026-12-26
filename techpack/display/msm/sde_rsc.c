@@ -848,6 +848,7 @@ int sde_rsc_client_state_update(struct sde_rsc_client *caller_client,
 
 clk_disable:
 	if (rsc->current_state == SDE_RSC_IDLE_STATE)
+		if (atomic_read(&rsc->resource_refcount) > 0)
 		sde_rsc_resource_disable(rsc);
 end:
 	mutex_unlock(&rsc->client_lock);
@@ -1263,8 +1264,7 @@ static void sde_rsc_deinit(struct platform_device *pdev,
 	if (!rsc)
 		return;
 
-	if (atomic_read(&rsc->resource_refcount) > 0)
-		sde_rsc_resource_disable(rsc);
+	sde_rsc_resource_disable(rsc);
 	if (rsc->sw_fs_enabled)
 		regulator_disable(rsc->fs);
 	if (rsc->fs)
@@ -1385,13 +1385,10 @@ static int sde_rsc_probe(struct platform_device *pdev)
 	ret = sde_power_resource_init(pdev, &rsc->phandle);
 	if (ret) {
 		pr_err("sde rsc:power resource init failed ret:%d\n", ret);
-		goto sde_power_res_fail;
+		goto sde_rsc_fail;
 	}
 
 	rsc->rpmh_dev = rpmh_dev[SDE_RSC_INDEX + counter];
-	if (IS_ERR_OR_NULL(rsc->rpmh_dev) &&
-	    of_find_property(pdev->dev.of_node, "mboxes", NULL))
-		rsc->rpmh_dev = &pdev->dev;
 	if (IS_ERR_OR_NULL(rsc->rpmh_dev)) {
 		ret = !rsc->rpmh_dev ? -EINVAL : PTR_ERR(rsc->rpmh_dev);
 		rsc->rpmh_dev = NULL;
@@ -1469,9 +1466,6 @@ static int sde_rsc_probe(struct platform_device *pdev)
 
 sde_rsc_fail:
 	sde_rsc_deinit(pdev, rsc);
-	return ret;
-sde_power_res_fail:
-	kfree(rsc);
 rsc_alloc_fail:
 	return ret;
 }

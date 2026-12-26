@@ -1,8 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
-/*
- * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
- */
-
 #include <linux/err.h>
 #include <linux/errno.h>
 #include <linux/init.h>
@@ -68,7 +63,7 @@ static int devfreq_qcom_fw_target(struct device *dev, unsigned long *freq,
 	d->index = index;
 
 	spin_lock_irqsave(&voter_lock, lflags);
-	/* Voter */
+
 	if (!perf_base) {
 		pd = dev_get_drvdata(dev->parent);
 		list_for_each_entry(v, &pd->voters, voter)
@@ -109,7 +104,6 @@ static int devfreq_qcom_fw_get_cur_freq(struct device *dev,
 	struct devfreq_dev_profile *p = &d->dp;
 	unsigned int index;
 
-	/* Voter */
 	if (!d->perf_base) {
 		index = d->index;
 	} else {
@@ -150,10 +144,6 @@ static int devfreq_qcom_populate_opp(struct platform_device *pdev)
 		mult = (data & MULT_MASK);
 		freq = src ? XO_HZ * mult : INIT_HZ;
 
-		/*
-		 * Two of the same frequencies with the same core counts means
-		 * end of table.
-		 */
 		if (i > 0 && prev_freq == freq)
 			break;
 
@@ -191,7 +181,6 @@ static int devfreq_qcom_init_hw(struct platform_device *pdev)
 		return -ENOMEM;
 	}
 
-	/* Firmware should be enabled state to proceed */
 	if (!(readl_relaxed(en_base) & 1)) {
 		dev_err(dev, "Firmware not enabled\n");
 		return -ENODEV;
@@ -322,9 +311,6 @@ static int devfreq_qcom_fw_driver_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	/*
-	 * If device has voter children, do no register directly with devfreq
-	 */
 	if (of_get_available_child_count(dev->of_node)) {
 		of_platform_populate(dev->of_node, NULL, NULL, dev);
 		dev_info(dev, "Devfreq QCOM Firmware parent dev inited.\n");
@@ -333,7 +319,11 @@ static int devfreq_qcom_fw_driver_probe(struct platform_device *pdev)
 
 	d = dev_get_drvdata(dev);
 	p = &d->dp;
-	p->polling_ms = 50;
+	{
+		u32 poll_ms = 50;
+		of_property_read_u32(dev->of_node, "qcom,polling-ms", &poll_ms);
+		p->polling_ms = poll_ms;
+	}
 	p->target = devfreq_qcom_fw_target;
 	p->get_cur_freq = devfreq_qcom_fw_get_cur_freq;
 

@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
+ */
+
 #include <linux/clk.h>
 #include <linux/dma-mapping.h>
 #include <linux/ipc_logging.h>
@@ -25,6 +30,7 @@
 #define GENI_SE_DMA_PTR_H(ptr) 0
 #endif
 
+/* Convert BCM threshold to actual frequency x 4 */
 #define CONV_TO_BW(x) (x*20000*4)
 #define NUM_LOG_PAGES 2
 #define MAX_CLK_PERF_LEVEL 32
@@ -36,6 +42,43 @@ struct bus_vectors {
 	int dst;
 };
 
+/**
+ * @struct geni_se_device - Data structure to represent the QUPv3 Core
+ * @dev:		Device pointer of the QUPv3 core.
+ * @cb_dev:		Device pointer of the context bank in the IOMMU.
+ * @iommu_lock:		Lock to protect IOMMU Mapping & attachment.
+ * @iommu_map:		IOMMU map of the memory space supported by this core.
+ * @iommu_s1_bypass:	Bypass IOMMU stage 1 translation.
+ * @base:		Base address of this instance of QUPv3 core.
+ * @bus_bw:		Client handle to the bus bandwidth request.
+ * @bus_bw_noc:		Client handle to the QUP clock and DDR path bus
+			bandwidth request.
+ * @bus_mas_id:		Master Endpoint ID for bus BW request.
+ * @bus_slv_id:		Slave Endpoint ID for bus BW request.
+ * @geni_dev_lock:		Lock to protect the bus ab & ib values, list.
+ * @ab_list_head:	Sorted resource list based on average bus BW.
+ * @ib_list_head:	Sorted resource list based on instantaneous bus BW.
+ * @ab_list_head_noc:	Sorted resource list based on average DDR path bus BW.
+ * @ib_list_head_noc:	Sorted resource list based on instantaneous DDR path
+			bus BW.
+ * @cur_ab:		Current Bus Average BW request value.
+ * @cur_ib:		Current Bus Instantaneous BW request value.
+ * @cur_ab_noc:		Current DDR Bus Average BW request value.
+ * @cur_ib_noc:		Current DDR Bus Instantaneous BW request value.
+ * @bus_bw_set:		Clock plan for the bus driver.
+ * @bus_bw_set_noc:	Clock plan for DDR path.
+ * @cur_bus_bw_idx:	Current index within the bus clock plan.
+ * @cur_bus_bw_idx_noc:	Current index within the DDR path clock plan.
+ * @log_ctx:		Logging context to hold the debug information.
+ * @vectors:		Structure to store Master End and Slave End IDs for
+			QUPv3 clock and DDR path bus BW request.
+ * @num_paths:		Two paths. QUPv3 clock and DDR paths.
+ * @num_usecases:	One usecase to vote for both QUPv3 clock and DDR paths.
+ * @pdata:		To register our client handle with the ICB driver.
+ * @update:		Usecase index for icb voting.
+ * @vote_for_bw:	To check if we have to vote for BW or BCM threashold
+			in ab/ib ICB voting.
+ */
 struct geni_se_device {
 	struct device *dev;
 	struct device *cb_dev;
@@ -79,30 +122,62 @@ struct geni_se_device {
 
 static int geni_se_iommu_map_and_attach(struct geni_se_device *geni_se_dev);
 
+/**
+ * geni_read_reg_nolog() - Helper function to read from a GENI register
+ * @base:	Base address of the serial engine's register block.
+ * @offset:	Offset within the serial engine's register block.
+ *
+ * Return:	Return the contents of the register.
+ */
 unsigned int geni_read_reg_nolog(void __iomem *base, int offset)
 {
 	return readl_relaxed_no_log(base + offset);
 }
 EXPORT_SYMBOL(geni_read_reg_nolog);
 
+/**
+ * geni_write_reg_nolog() - Helper function to write into a GENI register
+ * @value:	Value to be written into the register.
+ * @base:	Base address of the serial engine's register block.
+ * @offset:	Offset within the serial engine's register block.
+ */
 void geni_write_reg_nolog(unsigned int value, void __iomem *base, int offset)
 {
 	return writel_relaxed_no_log(value, (base + offset));
 }
 EXPORT_SYMBOL(geni_write_reg_nolog);
 
+/**
+ * geni_read_reg() - Helper function to read from a GENI register
+ * @base:	Base address of the serial engine's register block.
+ * @offset:	Offset within the serial engine's register block.
+ *
+ * Return:	Return the contents of the register.
+ */
 unsigned int geni_read_reg(void __iomem *base, int offset)
 {
 	return readl_relaxed(base + offset);
 }
 EXPORT_SYMBOL(geni_read_reg);
 
+/**
+ * geni_write_reg() - Helper function to write into a GENI register
+ * @value:	Value to be written into the register.
+ * @base:	Base address of the serial engine's register block.
+ * @offset:	Offset within the serial engine's register block.
+ */
 void geni_write_reg(unsigned int value, void __iomem *base, int offset)
 {
 	return writel_relaxed(value, (base + offset));
 }
 EXPORT_SYMBOL(geni_write_reg);
 
+/**
+ * get_se_proto() - Read the protocol configured for a serial engine
+ * @base:	Base address of the serial engine's register block.
+ *
+ * Return:	Protocol value as configured in the serial engine.
+ */
 int get_se_proto(void __iomem *base)
 {
 	int proto;
@@ -113,6 +188,12 @@ int get_se_proto(void __iomem *base)
 }
 EXPORT_SYMBOL(get_se_proto);
 
+/**
+ * get_se_m_fw() - Read the Firmware ver for the Main sequencer engine
+ * @base:	Base address of the serial engine's register block.
+ *
+ * Return:	Firmware version for the Main sequencer engine
+ */
 int get_se_m_fw(void __iomem *base)
 {
 	int fw_ver_m;
@@ -123,6 +204,12 @@ int get_se_m_fw(void __iomem *base)
 }
 EXPORT_SYMBOL(get_se_m_fw);
 
+/**
+ * get_se_s_fw() - Read the Firmware ver for the Secondry sequencer engine
+ * @base:	Base address of the serial engine's register block.
+ *
+ * Return:	Firmware version for the Secondry sequencer engine
+ */
 int get_se_s_fw(void __iomem *base)
 {
 	int fw_ver_s;
@@ -140,7 +227,7 @@ static int se_geni_irq_en(void __iomem *base)
 
 	common_geni_m_irq_en = geni_read_reg(base, SE_GENI_M_IRQ_EN);
 	common_geni_s_irq_en = geni_read_reg(base, SE_GENI_S_IRQ_EN);
-
+	/* Common to all modes */
 	common_geni_m_irq_en |= M_COMMON_GENI_M_IRQ_EN;
 	common_geni_s_irq_en |= S_COMMON_GENI_S_IRQ_EN;
 
@@ -148,6 +235,7 @@ static int se_geni_irq_en(void __iomem *base)
 	geni_write_reg(common_geni_s_irq_en, base, SE_GENI_S_IRQ_EN);
 	return 0;
 }
+
 
 static void se_set_rx_rfr_wm(void __iomem *base, unsigned int rx_wm,
 						unsigned int rx_rfr)
@@ -193,6 +281,17 @@ static void se_io_init(void __iomem *base)
 	geni_write_reg(FORCE_DEFAULT, base, GENI_FORCE_DEFAULT_REG);
 }
 
+/**
+ * geni_se_init() - Initialize the GENI Serial Engine
+ * @base:	Base address of the serial engine's register block.
+ * @rx_wm:	Receive watermark to be configured.
+ * @rx_rfr_wm:	Ready-for-receive watermark to be configured.
+ *
+ * This function is used to initialize the GENI serial engine, configure
+ * receive watermark and ready-for-receive watermarks.
+ *
+ * Return:	0 on success, standard Linux error codes on failure/error.
+ */
 int geni_se_init(void __iomem *base, unsigned int rx_wm, unsigned int rx_rfr)
 {
 	int ret;
@@ -305,6 +404,13 @@ static int geni_se_select_gsi_mode(void __iomem *base)
 
 }
 
+/**
+ * geni_se_select_mode() - Select the serial engine transfer mode
+ * @base:	Base address of the serial engine's register block.
+ * @mode:	Transfer mode to be selected.
+ *
+ * Return:	0 on success, standard Linux error codes on failure.
+ */
 int geni_se_select_mode(void __iomem *base, int mode)
 {
 	int ret = 0;
@@ -328,6 +434,15 @@ int geni_se_select_mode(void __iomem *base, int mode)
 }
 EXPORT_SYMBOL(geni_se_select_mode);
 
+/**
+ * geni_setup_m_cmd() - Setup the primary sequencer
+ * @base:	Base address of the serial engine's register block.
+ * @cmd:	Command/Operation to setup in the primary sequencer.
+ * @params:	Parameter for the sequencer command.
+ *
+ * This function is used to configure the primary sequencer with the
+ * command and its assoicated parameters.
+ */
 void geni_setup_m_cmd(void __iomem *base, u32 cmd, u32 params)
 {
 	u32 m_cmd = (cmd << M_OPCODE_SHFT);
@@ -337,6 +452,15 @@ void geni_setup_m_cmd(void __iomem *base, u32 cmd, u32 params)
 }
 EXPORT_SYMBOL(geni_setup_m_cmd);
 
+/**
+ * geni_setup_s_cmd() - Setup the secondary sequencer
+ * @base:	Base address of the serial engine's register block.
+ * @cmd:	Command/Operation to setup in the secondary sequencer.
+ * @params:	Parameter for the sequencer command.
+ *
+ * This function is used to configure the secondary sequencer with the
+ * command and its assoicated parameters.
+ */
 void geni_setup_s_cmd(void __iomem *base, u32 cmd, u32 params)
 {
 	u32 s_cmd = geni_read_reg(base, SE_GENI_S_CMD0);
@@ -348,6 +472,13 @@ void geni_setup_s_cmd(void __iomem *base, u32 cmd, u32 params)
 }
 EXPORT_SYMBOL(geni_setup_s_cmd);
 
+/**
+ * geni_cancel_m_cmd() - Cancel the command configured in the primary sequencer
+ * @base:	Base address of the serial engine's register block.
+ *
+ * This function is used to cancel the currently configured command in the
+ * primary sequencer.
+ */
 void geni_cancel_m_cmd(void __iomem *base)
 {
 	unsigned int common_geni_m_irq_en;
@@ -362,24 +493,56 @@ void geni_cancel_m_cmd(void __iomem *base)
 }
 EXPORT_SYMBOL(geni_cancel_m_cmd);
 
+/**
+ * geni_cancel_s_cmd() - Cancel the command configured in the secondary
+ *                       sequencer
+ * @base:	Base address of the serial engine's register block.
+ *
+ * This function is used to cancel the currently configured command in the
+ * secondary sequencer.
+ */
 void geni_cancel_s_cmd(void __iomem *base)
 {
 	geni_write_reg(S_GENI_CMD_CANCEL, base, SE_GENI_S_CMD_CTRL_REG);
 }
 EXPORT_SYMBOL(geni_cancel_s_cmd);
 
+/**
+ * geni_abort_m_cmd() - Abort the command configured in the primary sequencer
+ * @base:	Base address of the serial engine's register block.
+ *
+ * This function is used to force abort the currently configured command in the
+ * primary sequencer.
+ */
 void geni_abort_m_cmd(void __iomem *base)
 {
 	geni_write_reg(M_GENI_CMD_ABORT, base, SE_GENI_M_CMD_CTRL_REG);
 }
 EXPORT_SYMBOL(geni_abort_m_cmd);
 
+/**
+ * geni_abort_s_cmd() - Abort the command configured in the secondary
+ *                       sequencer
+ * @base:	Base address of the serial engine's register block.
+ *
+ * This function is used to force abort the currently configured command in the
+ * secondary sequencer.
+ */
 void geni_abort_s_cmd(void __iomem *base)
 {
 	geni_write_reg(S_GENI_CMD_ABORT, base, SE_GENI_S_CMD_CTRL_REG);
 }
 EXPORT_SYMBOL(geni_abort_s_cmd);
 
+/**
+ * get_tx_fifo_depth() - Get the TX fifo depth of the serial engine
+ * @base:	Base address of the serial engine's register block.
+ *
+ * This function is used to get the depth i.e. number of elements in the
+ * TX fifo of the serial engine.
+ *
+ * Return:	TX fifo depth in units of FIFO words.
+ */
 int get_tx_fifo_depth(void __iomem *base)
 {
 	int tx_fifo_depth;
@@ -390,6 +553,15 @@ int get_tx_fifo_depth(void __iomem *base)
 }
 EXPORT_SYMBOL(get_tx_fifo_depth);
 
+/**
+ * get_tx_fifo_width() - Get the TX fifo width of the serial engine
+ * @base:	Base address of the serial engine's register block.
+ *
+ * This function is used to get the width i.e. word size per element in the
+ * TX fifo of the serial engine.
+ *
+ * Return:	TX fifo width in bits
+ */
 int get_tx_fifo_width(void __iomem *base)
 {
 	int tx_fifo_width;
@@ -400,6 +572,15 @@ int get_tx_fifo_width(void __iomem *base)
 }
 EXPORT_SYMBOL(get_tx_fifo_width);
 
+/**
+ * get_rx_fifo_depth() - Get the RX fifo depth of the serial engine
+ * @base:	Base address of the serial engine's register block.
+ *
+ * This function is used to get the depth i.e. number of elements in the
+ * RX fifo of the serial engine.
+ *
+ * Return:	RX fifo depth in units of FIFO words
+ */
 int get_rx_fifo_depth(void __iomem *base)
 {
 	int rx_fifo_depth;
@@ -410,6 +591,17 @@ int get_rx_fifo_depth(void __iomem *base)
 }
 EXPORT_SYMBOL(get_rx_fifo_depth);
 
+/**
+ * se_get_packing_config() - Get the packing configuration based on input
+ * @bpw:	Bits of data per transfer word.
+ * @pack_words:	Number of words per fifo element.
+ * @msb_to_lsb:	Transfer from MSB to LSB or vice-versa.
+ * @cfg0:	Output buffer to hold the first half of configuration.
+ * @cfg1:	Output buffer to hold the second half of configuration.
+ *
+ * This function is used to calculate the packing configuration based on
+ * the input packing requirement and the configuration logic.
+ */
 void se_get_packing_config(int bpw, int pack_words, bool msb_to_lsb,
 			   unsigned long *cfg0, unsigned long *cfg1)
 {
@@ -446,6 +638,16 @@ void se_get_packing_config(int bpw, int pack_words, bool msb_to_lsb,
 }
 EXPORT_SYMBOL(se_get_packing_config);
 
+/**
+ * se_config_packing() - Packing configuration of the serial engine
+ * @base:	Base address of the serial engine's register block.
+ * @bpw:	Bits of data per transfer word.
+ * @pack_words:	Number of words per fifo element.
+ * @msb_to_lsb:	Transfer from MSB to LSB or vice-versa.
+ *
+ * This function is used to configure the packing rules for the current
+ * transfer.
+ */
 void se_config_packing(void __iomem *base, int bpw,
 			int pack_words, bool msb_to_lsb)
 {
@@ -467,7 +669,7 @@ static bool geni_se_check_bus_bw(struct geni_se_device *geni_se_dev)
 	int new_bus_bw_idx = geni_se_dev->bus_bw_set_size - 1;
 	unsigned long new_bus_bw;
 	bool bus_bw_update = false;
-
+	/* Convert agg ab into bytes per second */
 	unsigned long new_ab_in_hz = DEFAULT_BUS_WIDTH *
 					((2*geni_se_dev->cur_ab)*10000);
 
@@ -558,6 +760,7 @@ static int geni_se_rmv_ab_ib(struct geni_se_device *geni_se_dev,
 		__func__, dev_name(rsc->ctrl_dev), geni_se_dev->cur_ab,
 		geni_se_dev->cur_ib, rsc->ab, rsc->ib, bus_bw_update);
 
+
 	if (geni_se_dev->num_paths == 2) {
 		if (unlikely(list_empty(&rsc->ab_list_noc) ||
 					list_empty(&rsc->ib_list_noc)))
@@ -596,6 +799,13 @@ static int geni_se_rmv_ab_ib(struct geni_se_device *geni_se_dev,
 	return ret;
 }
 
+/**
+ * se_geni_clks_off() - Turn off clocks associated with the serial
+ *                      engine
+ * @rsc:	Handle to resources associated with the serial engine.
+ *
+ * Return:	0 on success, standard Linux error codes on failure/error.
+ */
 int se_geni_clks_off(struct se_geni_rsc *rsc)
 {
 	int ret = 0;
@@ -621,6 +831,13 @@ int se_geni_clks_off(struct se_geni_rsc *rsc)
 }
 EXPORT_SYMBOL(se_geni_clks_off);
 
+/**
+ * se_geni_resources_off() - Turn off resources associated with the serial
+ *                           engine
+ * @rsc:	Handle to resources associated with the serial engine.
+ *
+ * Return:	0 on success, standard Linux error codes on failure/error.
+ */
 int se_geni_resources_off(struct se_geni_rsc *rsc)
 {
 	int ret = 0;
@@ -669,7 +886,7 @@ static int geni_se_add_ab_ib(struct geni_se_device *geni_se_dev,
 		ins_list_head = &tmp->ib_list;
 	}
 	list_add(&rsc->ib_list, ins_list_head);
-
+	/* Currently inserted node has greater average BW value */
 	if (ins_list_head == &geni_se_dev->ib_list_head)
 		geni_se_dev->cur_ib = rsc->ib;
 
@@ -693,6 +910,7 @@ static int geni_se_add_ab_ib(struct geni_se_device *geni_se_dev,
 		__func__, dev_name(rsc->ctrl_dev),
 		geni_se_dev->cur_ab, geni_se_dev->cur_ib,
 		rsc->ab, rsc->ib, bus_bw_update);
+
 
 	if (geni_se_dev->num_paths == 2) {
 
@@ -732,6 +950,13 @@ static int geni_se_add_ab_ib(struct geni_se_device *geni_se_dev,
 	return ret;
 }
 
+/**
+ * se_geni_clks_on() - Turn on clocks associated with the serial
+ *                     engine
+ * @rsc:	Handle to resources associated with the serial engine.
+ *
+ * Return:	0 on success, standard Linux error codes on failure/error.
+ */
 int se_geni_clks_on(struct se_geni_rsc *rsc)
 {
 	int ret = 0;
@@ -774,6 +999,13 @@ clks_on_err1:
 }
 EXPORT_SYMBOL(se_geni_clks_on);
 
+/**
+ * se_geni_resources_on() - Turn on resources associated with the serial
+ *                          engine
+ * @rsc:	Handle to resources associated with the serial engine.
+ *
+ * Return:	0 on success, standard Linux error codes on failure/error.
+ */
 int se_geni_resources_on(struct se_geni_rsc *rsc)
 {
 	int ret = 0;
@@ -804,6 +1036,14 @@ int se_geni_resources_on(struct se_geni_rsc *rsc)
 }
 EXPORT_SYMBOL(se_geni_resources_on);
 
+/**
+ * geni_se_resources_init() - Init the SE resource structure
+ * @rsc:	SE resource structure to be initialized.
+ * @ab:		Initial Average bus bandwidth request value.
+ * @ib:		Initial Instantaneous bus bandwidth request value.
+ *
+ * Return:	0 on success, standard Linux error codes on failure.
+ */
 int geni_se_resources_init(struct se_geni_rsc *rsc,
 			   unsigned long ab, unsigned long ib)
 {
@@ -830,6 +1070,7 @@ int geni_se_resources_init(struct se_geni_rsc *rsc,
 			}
 		}
 
+		/* To reduce the higher ab values from individual drivers */
 		rsc->ab = ab/2;
 		rsc->ib = ab;
 		rsc->ab_noc = 0;
@@ -866,14 +1107,25 @@ int geni_se_resources_init(struct se_geni_rsc *rsc,
 			GENI_SE_ERR(geni_se_dev->log_ctx, false, NULL,
 				"%s: Error %d iommu_map_and_attach\n",
 					 __func__, ret);
-	} else {
-		ret = 0;
 	}
 
 	return ret;
 }
 EXPORT_SYMBOL(geni_se_resources_init);
 
+/**
+ * geni_se_clk_tbl_get() - Get the clock table to program DFS
+ * @rsc:	Resource for which the clock table is requested.
+ * @tbl:	Table in which the output is returned.
+ *
+ * This function is called by the protocol drivers to determine the different
+ * clock frequencies supported by Serail Engine Core Clock. The protocol
+ * drivers use the output to determine the clock frequency index to be
+ * programmed into DFS.
+ *
+ * Return:	number of valid performance levels in the table on success,
+ *		standard Linux error codes on failure.
+ */
 int geni_se_clk_tbl_get(struct se_geni_rsc *rsc, unsigned long **tbl)
 {
 	struct geni_se_device *geni_se_dev;
@@ -921,6 +1173,22 @@ exit_se_clk_tbl_get:
 }
 EXPORT_SYMBOL(geni_se_clk_tbl_get);
 
+/**
+ * geni_se_clk_freq_match() - Get the matching or closest SE clock frequency
+ * @rsc:	Resource for which the clock frequency is requested.
+ * @req_freq:	Requested clock frequency.
+ * @index:	Index of the resultant frequency in the table.
+ * @res_freq:	Resultant frequency which matches or is closer to the
+ *		requested frequency.
+ * @exact:	Flag to indicate exact multiple requirement of the requested
+ *		frequency .
+ *
+ * This function is called by the protocol drivers to determine the matching
+ * or closest frequency of the Serial Engine clock to be selected in order
+ * to meet the performance requirements.
+ *
+ * Return:	0 on success, standard Linux error codes on failure.
+ */
 int geni_se_clk_freq_match(struct se_geni_rsc *rsc, unsigned long req_freq,
 			   unsigned int *index, unsigned long *res_freq,
 			   bool exact)
@@ -946,10 +1214,11 @@ int geni_se_clk_freq_match(struct se_geni_rsc *rsc, unsigned long req_freq,
 		new_delta = req_freq - (tbl[i] / divider);
 
 		if (!best_delta || new_delta < best_delta) {
-
+			/* We have a new best! */
 			*index = i;
 			*res_freq = tbl[i];
 
+			/*If the new best is exact then we're done*/
 			if (new_delta == 0)
 				return 0;
 
@@ -964,6 +1233,18 @@ int geni_se_clk_freq_match(struct se_geni_rsc *rsc, unsigned long req_freq,
 }
 EXPORT_SYMBOL(geni_se_clk_freq_match);
 
+/**
+ * geni_se_tx_dma_prep() - Prepare the Serial Engine for TX DMA transfer
+ * @wrapper_dev:	QUPv3 Wrapper Device to which the TX buffer is mapped.
+ * @base:		Base address of the SE register block.
+ * @tx_buf:		Pointer to the TX buffer.
+ * @tx_len:		Length of the TX buffer.
+ * @tx_dma:		Pointer to store the mapped DMA address.
+ *
+ * This function is used to prepare the buffers for DMA TX.
+ *
+ * Return:	0 on success, standard Linux error codes on error/failure.
+ */
 int geni_se_tx_dma_prep(struct device *wrapper_dev, void __iomem *base,
 			void *tx_buf, int tx_len, dma_addr_t *tx_dma)
 {
@@ -986,6 +1267,17 @@ int geni_se_tx_dma_prep(struct device *wrapper_dev, void __iomem *base,
 }
 EXPORT_SYMBOL(geni_se_tx_dma_prep);
 
+/**
+ * geni_se_rx_dma_start() - Prepare the Serial Engine registers for RX DMA
+				transfers.
+ * @base:		Base address of the SE register block.
+ * @rx_len:		Length of the RX buffer.
+ * @rx_dma:		Pointer to store the mapped DMA address.
+ *
+ * This function is used to prepare the Serial Engine registers for DMA RX.
+ *
+ * Return:	None.
+ */
 void geni_se_rx_dma_start(void __iomem *base, int rx_len, dma_addr_t *rx_dma)
 {
 
@@ -995,14 +1287,27 @@ void geni_se_rx_dma_start(void __iomem *base, int rx_len, dma_addr_t *rx_dma)
 	geni_write_reg(7, base, SE_DMA_RX_IRQ_EN_SET);
 	geni_write_reg(GENI_SE_DMA_PTR_L(*rx_dma), base, SE_DMA_RX_PTR_L);
 	geni_write_reg(GENI_SE_DMA_PTR_H(*rx_dma), base, SE_DMA_RX_PTR_H);
-
+	/* RX does not have EOT bit */
 	geni_write_reg(0, base, SE_DMA_RX_ATTR);
 
+	/* Ensure that above register writes went through */
 	mb();
 	geni_write_reg(rx_len, base, SE_DMA_RX_LEN);
 }
 EXPORT_SYMBOL(geni_se_rx_dma_start);
 
+/**
+ * geni_se_rx_dma_prep() - Prepare the Serial Engine for RX DMA transfer
+ * @wrapper_dev:	QUPv3 Wrapper Device to which the RX buffer is mapped.
+ * @base:		Base address of the SE register block.
+ * @rx_buf:		Pointer to the RX buffer.
+ * @rx_len:		Length of the RX buffer.
+ * @rx_dma:		Pointer to store the mapped DMA address.
+ *
+ * This function is used to prepare the buffers for DMA RX.
+ *
+ * Return:	0 on success, standard Linux error codes on error/failure.
+ */
 int geni_se_rx_dma_prep(struct device *wrapper_dev, void __iomem *base,
 			void *rx_buf, int rx_len, dma_addr_t *rx_dma)
 {
@@ -1022,6 +1327,14 @@ int geni_se_rx_dma_prep(struct device *wrapper_dev, void __iomem *base,
 }
 EXPORT_SYMBOL(geni_se_rx_dma_prep);
 
+/**
+ * geni_se_tx_dma_unprep() - Unprepare the Serial Engine after TX DMA transfer
+ * @wrapper_dev:	QUPv3 Wrapper Device to which the RX buffer is mapped.
+ * @tx_dma:		DMA address of the TX buffer.
+ * @tx_len:		Length of the TX buffer.
+ *
+ * This function is used to unprepare the DMA buffers after DMA TX.
+ */
 void geni_se_tx_dma_unprep(struct device *wrapper_dev,
 			   dma_addr_t tx_dma, int tx_len)
 {
@@ -1031,6 +1344,14 @@ void geni_se_tx_dma_unprep(struct device *wrapper_dev,
 }
 EXPORT_SYMBOL(geni_se_tx_dma_unprep);
 
+/**
+ * geni_se_rx_dma_unprep() - Unprepare the Serial Engine after RX DMA transfer
+ * @wrapper_dev:	QUPv3 Wrapper Device to which the RX buffer is mapped.
+ * @rx_dma:		DMA address of the RX buffer.
+ * @rx_len:		Length of the RX buffer.
+ *
+ * This function is used to unprepare the DMA buffers after DMA RX.
+ */
 void geni_se_rx_dma_unprep(struct device *wrapper_dev,
 			   dma_addr_t rx_dma, int rx_len)
 {
@@ -1040,6 +1361,15 @@ void geni_se_rx_dma_unprep(struct device *wrapper_dev,
 }
 EXPORT_SYMBOL(geni_se_rx_dma_unprep);
 
+/**
+ * geni_se_qupv3_hw_version() - Read the QUPv3 Hardware version
+ * @wrapper_dev:	Pointer to the corresponding QUPv3 wrapper core.
+ * @major:		Buffer for Major Version field.
+ * @minor:		Buffer for Minor Version field.
+ * @step:		Buffer for Step Version field.
+ *
+ * Return:	0 on success, standard Linux error codes on failure/error.
+ */
 int geni_se_qupv3_hw_version(struct device *wrapper_dev, unsigned int *major,
 			     unsigned int *minor, unsigned int *step)
 {
@@ -1066,6 +1396,19 @@ static int geni_se_iommu_map_and_attach(struct geni_se_device *geni_se_dev)
 	return 0;
 }
 
+/**
+ * geni_se_iommu_map_buf() - Map a single buffer into QUPv3 context bank
+ * @wrapper_dev:	Pointer to the corresponding QUPv3 wrapper core.
+ * @iova:		Pointer in which the mapped virtual address is stored.
+ * @buf:		Address of the buffer that needs to be mapped.
+ * @size:		Size of the buffer.
+ * @dir:		Direction of the DMA transfer.
+ *
+ * This function is used to map an already allocated buffer into the
+ * QUPv3 context bank device space.
+ *
+ * Return:	0 on success, standard Linux error codes on failure/error.
+ */
 int geni_se_iommu_map_buf(struct device *wrapper_dev, dma_addr_t *iova,
 			  void *buf, size_t size, enum dma_data_direction dir)
 {
@@ -1089,6 +1432,19 @@ int geni_se_iommu_map_buf(struct device *wrapper_dev, dma_addr_t *iova,
 }
 EXPORT_SYMBOL(geni_se_iommu_map_buf);
 
+/**
+ * geni_se_iommu_alloc_buf() - Allocate & map a single buffer into QUPv3
+ *			       context bank
+ * @wrapper_dev:	Pointer to the corresponding QUPv3 wrapper core.
+ * @iova:		Pointer in which the mapped virtual address is stored.
+ * @size:		Size of the buffer.
+ *
+ * This function is used to allocate a buffer and map it into the
+ * QUPv3 context bank device space.
+ *
+ * Return:	address of the buffer on success, NULL or ERR_PTR on
+ *		failure/error.
+ */
 void *geni_se_iommu_alloc_buf(struct device *wrapper_dev, dma_addr_t *iova,
 			      size_t size)
 {
@@ -1114,6 +1470,18 @@ void *geni_se_iommu_alloc_buf(struct device *wrapper_dev, dma_addr_t *iova,
 }
 EXPORT_SYMBOL(geni_se_iommu_alloc_buf);
 
+/**
+ * geni_se_iommu_unmap_buf() - Unmap a single buffer from QUPv3 context bank
+ * @wrapper_dev:	Pointer to the corresponding QUPv3 wrapper core.
+ * @iova:		Pointer in which the mapped virtual address is stored.
+ * @size:		Size of the buffer.
+ * @dir:		Direction of the DMA transfer.
+ *
+ * This function is used to unmap an already mapped buffer from the
+ * QUPv3 context bank device space.
+ *
+ * Return:	0 on success, standard Linux error codes on failure/error.
+ */
 int geni_se_iommu_unmap_buf(struct device *wrapper_dev, dma_addr_t *iova,
 			    size_t size, enum dma_data_direction dir)
 {
@@ -1134,6 +1502,19 @@ int geni_se_iommu_unmap_buf(struct device *wrapper_dev, dma_addr_t *iova,
 }
 EXPORT_SYMBOL(geni_se_iommu_unmap_buf);
 
+/**
+ * geni_se_iommu_free_buf() - Unmap & free a single buffer from QUPv3
+ *			      context bank
+ * @wrapper_dev:	Pointer to the corresponding QUPv3 wrapper core.
+ * @iova:		Pointer in which the mapped virtual address is stored.
+ * @buf:		Address of the buffer.
+ * @size:		Size of the buffer.
+ *
+ * This function is used to unmap and free a buffer from the
+ * QUPv3 context bank device space.
+ *
+ * Return:	0 on success, standard Linux error codes on failure/error.
+ */
 int geni_se_iommu_free_buf(struct device *wrapper_dev, dma_addr_t *iova,
 			   void *buf, size_t size)
 {
@@ -1154,6 +1535,18 @@ int geni_se_iommu_free_buf(struct device *wrapper_dev, dma_addr_t *iova,
 }
 EXPORT_SYMBOL(geni_se_iommu_free_buf);
 
+/**
+ * geni_se_dump_dbg_regs() - Print relevant registers that capture most
+ *			accurately the state of an SE.
+ * @_dev:		Pointer to the SE's device.
+ * @iomem:		Base address of the SE's register space.
+ * @ipc:		IPC log context handle.
+ *
+ * This function is used to print out all the registers that capture the state
+ * of an SE to help debug any errors.
+ *
+ * Return:	None
+ */
 void geni_se_dump_dbg_regs(struct se_geni_rsc *rsc, void __iomem *base,
 				void *ipc)
 {
@@ -1259,6 +1652,7 @@ static struct msm_bus_scale_pdata *ab_ib_register(struct platform_device *pdev,
 		rc = 1;
 		goto out;
 	}
+
 
 	pdata = devm_kzalloc(dev, sizeof(struct msm_bus_scale_pdata),
 							GFP_KERNEL);

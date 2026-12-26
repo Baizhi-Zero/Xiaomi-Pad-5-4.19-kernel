@@ -3284,16 +3284,16 @@ int sched_updown_migrate_handler(struct ctl_table *table, int write,
 		unsigned int v0 = SCHED_FIXEDPOINT_SCALE * 100 / data[0];
 		unsigned int v1 = SCHED_FIXEDPOINT_SCALE * 100 / data[1];
 		if (data == sysctl_sched_capacity_margin_up && v0 == 95 && v1 == 95) {
-			data[0] = SCHED_FIXEDPOINT_SCALE * 100 / 70;
-			data[1] = SCHED_FIXEDPOINT_SCALE * 100 / 75;
+			data[0] = SCHED_FIXEDPOINT_SCALE * 100 / 60;
+			data[1] = SCHED_FIXEDPOINT_SCALE * 100 / 68;
 			if (sysctl_sched_capacity_margin_down[0] < data[0])
-				sysctl_sched_capacity_margin_down[0] = SCHED_FIXEDPOINT_SCALE * 100 / 50;
+				sysctl_sched_capacity_margin_down[0] = SCHED_FIXEDPOINT_SCALE * 100 / 45;
 			if (sysctl_sched_capacity_margin_down[1] < data[1])
-				sysctl_sched_capacity_margin_down[1] = SCHED_FIXEDPOINT_SCALE * 100 / 60;
+				sysctl_sched_capacity_margin_down[1] = SCHED_FIXEDPOINT_SCALE * 100 / 52;
 			sched_update_updown_migrate_values(false);
 		} else if (data == sysctl_sched_capacity_margin_down && v0 == 85 && v1 == 85) {
-			data[0] = SCHED_FIXEDPOINT_SCALE * 100 / 50;
-			data[1] = SCHED_FIXEDPOINT_SCALE * 100 / 60;
+			data[0] = SCHED_FIXEDPOINT_SCALE * 100 / 45;
+			data[1] = SCHED_FIXEDPOINT_SCALE * 100 / 52;
 		}
 	}
 

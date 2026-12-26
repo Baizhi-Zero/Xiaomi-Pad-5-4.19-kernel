@@ -1,3 +1,16 @@
+/* Copyright (c) 2012-2020, The Linux Foundation. All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ */
+
 #include <asm/dma-iommu.h>
 #include <asm/memory.h>
 #include <linux/clk/qcom.h>
@@ -51,6 +64,7 @@ struct tzbsp_resp {
 
 #define TZBSP_VIDEO_SET_STATE 0xa
 
+/* Poll interval in uS */
 #define POLL_INTERVAL_US 50
 
 enum tzbsp_video_state {
@@ -60,8 +74,8 @@ enum tzbsp_video_state {
 };
 
 struct tzbsp_video_set_state_req {
-	u32 state;
-	u32 spare;
+	u32 state; /* should be tzbsp_video_state enum value */
+	u32 spare; /* reserved for future, should be zero */
 };
 
 const struct msm_vidc_gov_data DEFAULT_BUS_VOTE = {
@@ -69,7 +83,7 @@ const struct msm_vidc_gov_data DEFAULT_BUS_VOTE = {
 	.data_count = 0,
 };
 
-const int max_packets = 480;
+const int max_packets = 480; /* 16 sessions x 30 packets */
 
 static void venus_hfi_pm_handler(struct work_struct *work);
 static DECLARE_DELAYED_WORK(venus_hfi_pm_work, venus_hfi_pm_handler);
@@ -116,6 +130,10 @@ struct venus_hfi_vpu_ops vpu5_ops = {
 	.clock_config_on_enable = clock_config_on_enable_vpu5,
 };
 
+/**
+ * Utility function to enforce some of our assumptions.  Spam calls to this
+ * in hotspots in code to double check some of the assumptions that we hold.
+ */
 static inline void __strict_check(struct venus_hfi_device *device)
 {
 	msm_vidc_res_handle_fatal_hw_error(device->res,
@@ -142,8 +160,11 @@ static void __dump_packet(u8 *packet, enum vidc_msg_prio log_level)
 {
 	u32 c = 0, packet_size = *(u32 *)packet;
 	const int row_size = 32;
-
-	char row[96];
+	/*
+	 * row must contain enough for 0xdeadbaad * 8 to be converted into
+	 * "de ad ba ab " * 8 + '\0'
+	 */
+	char row[96]; /*char row[3 * row_size];*/
 
 	for (c = 0; c * row_size < packet_size; ++c) {
 		int bytes_to_read = ((c + 1) * row_size > packet_size) ?
@@ -303,11 +324,11 @@ static int __dsp_suspend(struct venus_hfi_device *device, bool force, u32 flags)
 		return 0;
 
 	list_for_each_entry(temp, &device->sess_head, list) {
-
+		/* if forceful suspend, don't check session pause info */
 		if (force)
 			continue;
 		if (temp->domain == HAL_VIDEO_DOMAIN_CVP) {
-
+			/* don't suspend if cvp session is not paused */
 			if (!(temp->flags & SESSION_PAUSE)) {
 				dprintk(VIDC_DBG,
 					"%s: cvp session %x not paused\n",
@@ -387,6 +408,7 @@ static int __session_pause(struct venus_hfi_device *device,
 {
 	int rc = 0;
 
+	/* ignore if session paused already */
 	if (session->flags & SESSION_PAUSE)
 		return 0;
 
@@ -402,6 +424,7 @@ static int __session_resume(struct venus_hfi_device *device,
 {
 	int rc = 0;
 
+	/* ignore if session already resumed */
 	if (!(session->flags & SESSION_PAUSE))
 		return 0;
 
@@ -472,7 +495,11 @@ static int __acquire_regulator(struct regulator_info *rinfo,
 		rc = regulator_set_mode(rinfo->regulator,
 				REGULATOR_MODE_NORMAL);
 		if (rc) {
-
+			/*
+			 * This is somewhat fatal, but nothing we can do
+			 * about it. We can't disable the regulator w/o
+			 * getting it back under s/w control
+			 */
 			dprintk(VIDC_WARN,
 				"Failed to acquire regulator control: %s\n",
 					rinfo->name);
@@ -522,7 +549,10 @@ static int __hand_off_regulators(struct venus_hfi_device *device)
 
 	venus_hfi_for_each_regulator(device, rinfo) {
 		rc = __hand_off_regulator(rinfo);
-
+		/*
+		 * If one regulator hand off failed, driver should take
+		 * the control for other regulators back.
+		 */
 		if (rc)
 			goto err_reg_handoff_failed;
 		c++;
@@ -606,11 +636,18 @@ static int __write_queue(struct vidc_iface_q_info *qinfo, u8 *packet,
 			new_write_idx  << 2);
 	}
 
+	/*
+	 * Memory barrier to make sure packet is written before updating the
+	 * write index
+	 */
 	mb();
 	queue->qhdr_write_idx = new_write_idx;
 	if (rx_req_is_set)
 		*rx_req_is_set = queue->qhdr_rx_req == 1;
-
+	/*
+	 * Memory barrier to make sure write index is updated before an
+	 * interrupt is raised on venus.
+	 */
 	mb();
 	return 0;
 }
@@ -698,6 +735,10 @@ static int __read_queue(struct vidc_iface_q_info *qinfo, u8 *packet,
 		return -EINVAL;
 	}
 
+	/*
+	 * Memory barrier to make sure data is valid before
+	 *reading it
+	 */
 	mb();
 	queue = (struct hfi_queue_header *) qinfo->q_hdr;
 
@@ -706,6 +747,14 @@ static int __read_queue(struct vidc_iface_q_info *qinfo, u8 *packet,
 		return -ENOMEM;
 	}
 
+	/*
+	 * Do not set receive request for debug queue, if set,
+	 * Venus generates interrupt for debug messages even
+	 * when there is no response message available.
+	 * In general debug queue will not become full as it
+	 * is being emptied out for every interrupt from Venus.
+	 * Venus will anyway generates interrupt if it is full.
+	 */
 	if (queue->qhdr_type & HFI_Q_ID_CTRL_TO_HOST_MSG_Q)
 		receive_request = 1;
 
@@ -714,7 +763,10 @@ static int __read_queue(struct vidc_iface_q_info *qinfo, u8 *packet,
 
 	if (read_idx == write_idx) {
 		queue->qhdr_rx_req = receive_request;
-
+		/*
+		 * mb() to ensure qhdr is updated in main memory
+		 * so that venus reads the updated header values
+		 */
 		mb();
 		*pb_tx_req_is_set = 0;
 		dprintk(VIDC_DBG,
@@ -770,7 +822,10 @@ static int __read_queue(struct vidc_iface_q_info *qinfo, u8 *packet,
 		queue->qhdr_rx_req = receive_request;
 
 	queue->qhdr_read_idx = new_read_idx;
-
+	/*
+	 * mb() to ensure qhdr is updated in main memory
+	 * so that venus reads the updated header values
+	 */
 	mb();
 
 	*pb_tx_req_is_set = (queue->qhdr_tx_req == 1) ? 1 : 0;
@@ -854,6 +909,9 @@ static void __write_register(struct venus_hfi_device *device,
 	base_addr += hwiosymaddr;
 	writel_relaxed(value, base_addr);
 
+	/*
+	 * Memory barrier to make sure value is written into the register.
+	 */
 	wmb();
 }
 
@@ -879,7 +937,10 @@ static int __read_register(struct venus_hfi_device *device, u32 reg)
 	base_addr = device->hal_data->register_base;
 
 	rc = readl_relaxed(base_addr + reg);
-
+	/*
+	 * Memory barrier to make sure value is read correctly from the
+	 * register.
+	 */
 	rmb();
 	dprintk(VIDC_DBG, "Base addr: %pK, read from: %#x, value: %#x...\n",
 		base_addr, reg, rc);
@@ -905,6 +966,13 @@ static void __set_registers(struct venus_hfi_device *device)
 	}
 }
 
+/*
+ * The existence of this function is a hack for 8996 (or certain Venus versions)
+ * to overcome a hardware bug.  Whenever the GDSCs momentarily power collapse
+ * (after calling __hand_off_regulators()), the values of the threshold
+ * registers (typically programmed by TZ) are incorrectly reset.  As a result
+ * reprogram these registers at certain agreed upon points.
+ */
 static void __set_threshold_registers(struct venus_hfi_device *device)
 {
 	u32 version = __read_register(device, VIDC_WRAPPER_HW_VERSION);
@@ -927,6 +995,7 @@ static int __vote_bandwidth(struct bus_info *bus,
 		*freq = clamp_t(typeof(*freq), *freq, bus->range[0],
 				bus->range[1]);
 
+	/* Bus Driver expects values in Bps */
 	ab = *freq * 1000;
 	dprintk(VIDC_PROF, "Voting bus %s to ab %llu\n", bus->name, ab);
 	rc = msm_bus_scale_update_bw(bus->client, ab, 0);
@@ -1171,6 +1240,7 @@ static int venus_hfi_suspend(void *dev)
 	}
 	mutex_unlock(&device->lock);
 
+	/* Cancel pending delayed works if any */
 	if (!rc)
 		cancel_delayed_work(&venus_hfi_pm_work);
 
@@ -1268,7 +1338,7 @@ static int __set_clocks(struct venus_hfi_device *device, u32 freq)
 	int rc = 0;
 
 	venus_hfi_for_each_clock(device, cl) {
-		if (cl->has_scaling) {
+		if (cl->has_scaling) {/* has_scaling */
 			rc = __set_clk_rate(device, cl, freq);
 			if (rc)
 				return rc;
@@ -1323,6 +1393,7 @@ static int __scale_clocks(struct venus_hfi_device *device)
 	return rc;
 }
 
+/* Writes into cmdq without raising an interrupt */
 static int __iface_cmdq_write_relaxed(struct venus_hfi_device *device,
 		void *pkt, bool *requires_interrupt)
 {
@@ -1392,7 +1463,7 @@ static int __iface_cmdq_write(struct venus_hfi_device *device, void *pkt)
 	int rc = __iface_cmdq_write_relaxed(device, pkt, &needs_interrupt);
 
 	if (!rc && needs_interrupt) {
-
+		/* Consumer of cmdq prefers that we raise an interrupt */
 		rc = 0;
 		__write_register(device, VIDC_CPU_IC_SOFTINT,
 				1 << VIDC_CPU_IC_SOFTINT_H2A_SHFT);
@@ -1532,6 +1603,7 @@ static int __interface_dsp_queues_init(struct venus_hfi_device *dev)
 	q_size = ALIGN(QUEUE_SIZE, SZ_1M);
 	mem_data = &dev->dsp_iface_q_table.mem_data;
 
+	/* Allocate dsp queues from ADSP device memory */
 	kvaddr = dma_alloc_coherent(dev->res->mem_cdsp.dev, q_size,
 				&dma_handle, GFP_KERNEL);
 	if (IS_ERR_OR_NULL(kvaddr)) {
@@ -1607,7 +1679,10 @@ static int __interface_dsp_queues_init(struct venus_hfi_device *dev)
 	q_hdr = iface_q->q_hdr;
 	q_hdr->qhdr_start_addr = iface_q->q_array.align_device_addr;
 	q_hdr->qhdr_type |= HFI_Q_ID_CTRL_TO_HOST_DEBUG_Q;
-
+	/*
+	 * Set receive request to zero on debug queue as there is no
+	 * need of interrupt from video hardware for debug messages
+	 */
 	q_hdr->qhdr_rx_req = 0;
 	return rc;
 
@@ -1857,7 +1932,10 @@ static int __interface_queues_init(struct venus_hfi_device *dev)
 	q_hdr = iface_q->q_hdr;
 	q_hdr->qhdr_start_addr = iface_q->q_array.align_device_addr;
 	q_hdr->qhdr_type |= HFI_Q_ID_CTRL_TO_HOST_DEBUG_Q;
-
+	/*
+	 * Set receive request to zero on debug queue as there is no
+	 * need of interrupt from video hardware for debug messages
+	 */
 	q_hdr->qhdr_rx_req = 0;
 
 	if (dev->qdss.align_virtual_addr) {
@@ -1885,6 +1963,7 @@ static int __interface_queues_init(struct venus_hfi_device *dev)
 			dev->qdss.align_device_addr = 0;
 		}
 	}
+
 
 	if (dev->res->domain_cvp) {
 		rc = __interface_dsp_queues_init(dev);
@@ -2032,6 +2111,7 @@ static int venus_hfi_core_init(void *device)
 		&dev->hal_data->firmware_base,
 		dev->hal_data->register_base);
 
+
 	rc = __interface_queues_init(dev);
 	if (rc) {
 		dprintk(VIDC_ERR, "failed to init queues\n");
@@ -2117,6 +2197,7 @@ static int venus_hfi_core_release(void *dev)
 
 	__unload_fw(device);
 
+	/* unlink all sessions from device */
 	list_for_each_entry_safe(session, next, &device->sess_head, list)
 		list_del(&session->list);
 
@@ -2317,14 +2398,17 @@ static void __session_clean(struct hal_session *session)
 	}
 	device = session->device;
 	dprintk(VIDC_DBG, "deleted the session: %pK\n", session);
-
+	/*
+	 * session might have been removed from the device list in
+	 * core_release, so check and remove if it is in the list
+	 */
 	list_for_each_entry_safe(temp, next, &device->sess_head, list) {
 		if (session == temp) {
 			list_del(&session->list);
 			break;
 		}
 	}
-
+	/* Poison the session handle with zeros */
 	*session = (struct hal_session){ {0} };
 	kfree(session);
 }
@@ -2510,7 +2594,10 @@ static int venus_hfi_session_set_buffers(void *sess,
 		goto err_create_pkt;
 	}
 	if (buffer_info->buffer_type == HAL_BUFFER_INPUT) {
-
+		/*
+		 * Hardware doesn't care about input buffers being
+		 * published beforehand
+		 */
 		rc = 0;
 		goto err_create_pkt;
 	}
@@ -3078,7 +3165,10 @@ static void venus_hfi_pm_handler(struct work_struct *work)
 
 	dprintk(VIDC_PROF,
 		"Entering %s\n", __func__);
-
+	/*
+	 * It is ok to check this variable outside the lock since
+	 * it is being updated in this context only
+	 */
 	if (device->skip_pc_count >= VIDC_MAX_PC_SKIP_COUNT) {
 		dprintk(VIDC_WARN, "Failed to PC for %d times\n",
 				device->skip_pc_count);
@@ -3093,7 +3183,7 @@ static void venus_hfi_pm_handler(struct work_struct *work)
 	switch (rc) {
 	case 0:
 		device->skip_pc_count = 0;
-
+		/* Cancel pending delayed works if any */
 		cancel_delayed_work(&venus_hfi_pm_work);
 		dprintk(VIDC_PROF, "%s: power collapse successful!\n",
 			__func__);
@@ -3227,7 +3317,7 @@ static void print_sfr_message(struct venus_hfi_device *device)
 		}
 		vsfr_size = vsfr->bufSize - sizeof(u32);
 		p = memchr(vsfr->rg_data, '\0', vsfr_size);
-
+		/* SFR isn't guaranteed to be NULL terminated */
 		if (p == NULL)
 			vsfr->rg_data[vsfr_size - 1] = '\0';
 
@@ -3255,6 +3345,11 @@ static void __flush_debug_queue(struct venus_hfi_device *device, u8 *packet)
 		}
 
 		local_packet = true;
+
+		/*
+		 * Local packek is used when something FATAL occurred.
+		 * It is good to print these logs by default.
+		 */
 
 		log_level = VIDC_ERR;
 	}
@@ -3303,6 +3398,13 @@ static void __flush_debug_queue(struct venus_hfi_device *device, u8 *packet)
 			SKIP_INVALID_PKT(pkt->size,
 				pkt->msg_size, sizeof(*pkt));
 
+			/*
+			 * All fw messages starts with new line character. This
+			 * causes dprintk to print this message in two lines
+			 * in the kernel log. Ignoring the first character
+			 * from the message fixes this to print it in a single
+			 * line.
+			 */
 			pkt->rg_msg_data[pkt->msg_size-1] = '\0';
 			dprintk(log_level, "%s", &pkt->rg_msg_data[1]);
 		}
@@ -3380,6 +3482,7 @@ static int __response_handler(struct venus_hfi_device *device)
 		goto exit;
 	}
 
+	/* Bleed the msg queue dry of packets */
 	while (!__iface_msgq_read(device, raw_packet)) {
 		void **session_id = NULL;
 		struct msm_vidc_cb_info *info = &packets[packet_count++];
@@ -3395,6 +3498,7 @@ static int __response_handler(struct venus_hfi_device *device)
 			continue;
 		}
 
+		/* Process the packet types that we're interested in */
 		switch (info->response_type) {
 		case HAL_SYS_ERROR:
 			print_sfr_message(device);
@@ -3413,13 +3517,20 @@ static int __response_handler(struct venus_hfi_device *device)
 			info->response.cmd.data.sys_init_done = sys_init_done;
 			break;
 		case HAL_SESSION_LOAD_RESOURCE_DONE:
-
+			/*
+			 * Work around for H/W bug, need to re-program these
+			 * registers as part of a handshake agreement with the
+			 * firmware.  This strictly only needs to be done for
+			 * decoder secure sessions, but there's no harm in doing
+			 * so for all sessions as it's at worst a NO-OP.
+			 */
 			__set_threshold_registers(device);
 			break;
 		default:
 			break;
 		}
 
+		/* For session-related packets, validate session */
 		switch (info->response_type) {
 		case HAL_SESSION_LOAD_RESOURCE_DONE:
 		case HAL_SESSION_INIT_DONE:
@@ -3453,6 +3564,13 @@ static int __response_handler(struct venus_hfi_device *device)
 			break;
 		}
 
+		/*
+		 * hfi_process_msg_packet provides a session_id that's a hashed
+		 * value of struct hal_session, we need to coerce the hashed
+		 * value back to pointer that we can use. Ideally, hfi_process\
+		 * _msg_packet should take care of this, but it doesn't have
+		 * required information for it
+		 */
 		if (session_id) {
 			struct hal_session *session = NULL;
 
@@ -3481,6 +3599,7 @@ static int __response_handler(struct venus_hfi_device *device)
 			break;
 		}
 
+		/* do not read packets after sys error packet */
 		if (info->response_type == HAL_SYS_ERROR)
 			break;
 	}
@@ -3531,8 +3650,14 @@ static void venus_hfi_core_work_handler(struct work_struct *work)
 
 err_no_work:
 
+	/* Keep the interrupt status before releasing device lock */
 	intr_status = device->intr_status;
 	mutex_unlock(&device->lock);
+
+	/*
+	 * Issue the callbacks outside of the locked contex to preserve
+	 * re-entrancy.
+	 */
 
 	for (i = 0; !IS_ERR_OR_NULL(device->response_pkt) &&
 		i < num_responses; ++i) {
@@ -3549,9 +3674,14 @@ err_no_work:
 		device->callback(r->response_type, &r->response);
 	}
 
+	/* We need re-enable the irq which was disabled in ISR handler */
 	if (!(intr_status & VIDC_WRAPPER_INTR_STATUS_A2HWD_BMSK))
 		enable_irq(device->hal_data->irq);
 
+	/*
+	 * XXX: Don't add any code beyond here.  Reacquiring locks after release
+	 * it above doesn't guarantee the atomicity that we're aiming for.
+	 */
 }
 
 static DECLARE_WORK(venus_hfi_work, venus_hfi_core_work_handler);
@@ -3772,6 +3902,7 @@ static inline int __prepare_ahb2axi_bridge(struct venus_hfi_device *device)
 		return rc;
 	}
 
+	/* wait for deassert */
 	usleep_range(150, 250);
 
 	rc = __handle_reset_clk(device->res, DEASSERT);
@@ -3793,6 +3924,7 @@ static inline int __unprepare_ahb2axi_bridge(struct venus_hfi_device *device,
 		return -EINVAL;
 	}
 
+	/* reset axi0 and axi1 as needed only for specific video hardware */
 	version &= ~GENMASK(15, 0);
 	if (version != VERSION_HANA)
 		return -EINVAL;
@@ -3806,6 +3938,7 @@ static inline int __unprepare_ahb2axi_bridge(struct venus_hfi_device *device,
 		return rc;
 	}
 
+	/* wait for deassert */
 	usleep_range(150, 250);
 
 	rc = __handle_reset_clk(device->res, DEASSERT);
@@ -3828,7 +3961,11 @@ static inline int __prepare_enable_clks(struct venus_hfi_device *device)
 	}
 
 	venus_hfi_for_each_clock(device, cl) {
-
+		/*
+		 * For the clocks we control, set the rate prior to preparing
+		 * them.  Since we don't really have a load at this point, scale
+		 * it to the lowest frequency possible
+		 */
 		if (cl->has_scaling)
 			__set_clk_rate(device, cl,
 					clk_round_rate(cl->clk, 0));
@@ -3894,7 +4031,7 @@ static int __init_bus(struct venus_hfi_device *device)
 		return -EINVAL;
 
 	venus_hfi_for_each_bus(device, bus) {
-		if (bus->mode && !strcmp(bus->mode, "msm-vidc-llcc")) {
+		if (!strcmp(bus->mode, "msm-vidc-llcc")) {
 			if (msm_vidc_syscache_disable) {
 				dprintk(VIDC_DBG,
 					 "Skipping LLC bus init %s: %s\n",
@@ -3997,8 +4134,6 @@ static int __init_subcaches(struct venus_hfi_device *device)
 		return 0;
 
 	venus_hfi_for_each_subcache(device, sinfo) {
-		if (!sinfo->name)
-			continue;
 		if (!strcmp("vidsc0", sinfo->name)) {
 			sinfo->subcache = llcc_slice_getd(LLCC_VIDSC0);
 		} else if (!strcmp("vidsc1", sinfo->name)) {
@@ -4105,8 +4240,6 @@ static int __protect_cp_mem(struct venus_hfi_device *device)
 	memprot.cp_nonpixel_size = 0x0;
 
 	list_for_each_entry(cb, &device->res->context_banks, list) {
-		if (!cb->name)
-			continue;
 		if (!strcmp(cb->name, "venus_ns")) {
 			desc.args[1] = memprot.cp_size =
 				cb->addr_range.start;
@@ -4149,9 +4282,19 @@ static int __disable_regulator(struct regulator_info *rinfo,
 
 	dprintk(VIDC_DBG, "Disabling regulator %s\n", rinfo->name);
 
+	/*
+	 * This call is needed. Driver needs to acquire the control back
+	 * from HW in order to disable the regualtor. Else the behavior
+	 * is unknown.
+	 */
+
 	rc = __acquire_regulator(rinfo, device);
 	if (rc) {
-
+		/*
+		 * This is somewhat fatal, but nothing we can do
+		 * about it. We can't disable the regulator w/o
+		 * getting it back under s/w control
+		 */
 		dprintk(VIDC_WARN,
 			"Failed to acquire control on %s\n",
 			rinfo->name);
@@ -4170,6 +4313,7 @@ static int __disable_regulator(struct regulator_info *rinfo,
 	return 0;
 disable_regulator_failed:
 
+	/* Bring attention to this issue */
 	msm_vidc_res_handle_fatal_hw_error(device->res, true);
 	return rc;
 }
@@ -4243,6 +4387,7 @@ static int __enable_subcaches(struct venus_hfi_device *device)
 	if (msm_vidc_syscache_disable || !is_sys_cache_present(device))
 		return 0;
 
+	/* Activate subcaches */
 	venus_hfi_for_each_subcache(device, sinfo) {
 		rc = llcc_slice_activate(sinfo->subcache);
 		if (rc) {
@@ -4294,10 +4439,11 @@ static int __set_subcaches(struct venus_hfi_device *device)
 		}
 	}
 
+	/* Set resource to Venus for activated subcaches */
 	if (c) {
 		dprintk(VIDC_DBG, "Setting %d Subcaches\n", c);
 
-		rhdr.resource_handle = sc_res_info;
+		rhdr.resource_handle = sc_res_info; /* cookie */
 		rhdr.resource_id = VIDC_RESOURCE_SYSCACHE;
 
 		sc_res_info->num_entries = c;
@@ -4343,9 +4489,10 @@ static int __release_subcaches(struct venus_hfi_device *device)
 	sc_res_info = (struct hfi_resource_syscache_info_type *)resource;
 	sc_res = &(sc_res_info->rg_subcache_entries[0]);
 
+	/* Release resource command to Venus */
 	venus_hfi_for_each_subcache_reverse(device, sinfo) {
 		if (sinfo->isset == true) {
-
+			/* Update the entry */
 			sc_res[c].size = sinfo->subcache->slice_size;
 			sc_res[c].sc_id = sinfo->subcache->slice_id;
 			c++;
@@ -4355,7 +4502,7 @@ static int __release_subcaches(struct venus_hfi_device *device)
 
 	if (c > 0) {
 		dprintk(VIDC_DBG, "Releasing %d subcaches\n", c);
-		rhdr.resource_handle = sc_res_info;
+		rhdr.resource_handle = sc_res_info; /* cookie */
 		rhdr.resource_id = VIDC_RESOURCE_SYSCACHE;
 
 		rc = __core_release_resource(device, &rhdr);
@@ -4377,6 +4524,7 @@ static int __disable_subcaches(struct venus_hfi_device *device)
 	if (msm_vidc_syscache_disable || !is_sys_cache_present(device))
 		return 0;
 
+	/* De-activate subcaches */
 	venus_hfi_for_each_subcache_reverse(device, sinfo) {
 		if (sinfo->isactive == true) {
 			dprintk(VIDC_DBG, "De-activate subcache %s\n",
@@ -4398,8 +4546,10 @@ static void interrupt_init_vpu5(struct venus_hfi_device *device)
 {
 	u32 mask_val = 0;
 
+	/* All interrupts should be disabled initially 0x1F6 : Reset value */
 	mask_val = __read_register(device, VIDC_WRAPPER_INTR_MASK);
 
+	/* Write 0 to unmask CPU and WD interrupts */
 	mask_val &= ~(VIDC_WRAPPER_INTR_MASK_A2HWD_BMSK |
 			VIDC_WRAPPER_INTR_MASK_A2HCPU_BMSK);
 	__write_register(device, VIDC_WRAPPER_INTR_MASK, mask_val);
@@ -4419,7 +4569,7 @@ static void clock_config_on_enable_vpu4(struct venus_hfi_device *device)
 
 static void setup_dsp_uc_memmap_vpu5(struct venus_hfi_device *device)
 {
-
+	/* initialize DSP QTBL & UCREGION with CPU queues */
 	__write_register(device, HFI_DSP_QTBL_ADDR,
 			(u32)device->iface_q_table.align_device_addr);
 	__write_register(device, HFI_DSP_UC_REGION_ADDR,
@@ -4445,11 +4595,12 @@ static int __venus_power_on(struct venus_hfi_device *device)
 {
 	int rc = 0;
 
+
 	if (device->power_enabled)
 		return 0;
 
 	device->power_enabled = true;
-
+	/* Vote for all hardware resources */
 	rc = __vote_buses(device, device->bus_vote.data,
 			device->bus_vote.data_count);
 	if (rc) {
@@ -4482,12 +4633,22 @@ static int __venus_power_on(struct venus_hfi_device *device)
 		rc = 0;
 	}
 
+	/*
+	 * Re-program all of the registers that get reset as a result of
+	 * regulator_disable() and _enable()
+	 */
 	__set_registers(device);
 
 	call_venus_op(device, interrupt_init, device);
 	device->intr_status = 0;
 	enable_irq(device->hal_data->irq);
 
+	/*
+	 * Hand off control of regulators to h/w _after_ enabling clocks.
+	 * Note that the GDSC will turn off when switching from normal
+	 * (s/w triggered) to fast (HW triggered) unless the h/w vote is
+	 * present. Since Venus isn't up yet, the GDSC will be off briefly.
+	 */
 	if (__enable_hw_power_collapse(device))
 		dprintk(VIDC_ERR, "Failed to enabled inter-frame PC\n");
 
@@ -4585,6 +4746,7 @@ static inline int __resume(struct venus_hfi_device *device)
 		goto err_venus_power_on;
 	}
 
+	/* Reboot the firmware */
 	rc = __tzbsp_set_video_state(TZBSP_VIDEO_STATE_RESUME);
 	if (rc) {
 		dprintk(VIDC_ERR, "Failed to resume video core %d\n", rc);
@@ -4592,13 +4754,17 @@ static inline int __resume(struct venus_hfi_device *device)
 	}
 
 	__setup_ucregion_memory_map(device);
-
+	/* Wait for boot completion */
 	rc = __boot_firmware(device);
 	if (rc) {
 		dprintk(VIDC_ERR, "Failed to reset venus core\n");
 		goto err_reset_core;
 	}
 
+	/*
+	 * Work around for H/W bug, need to reprogram these registers once
+	 * firmware is out reset
+	 */
 	__set_threshold_registers(device);
 
 	if (device->res->pm_qos_latency_us) {
@@ -4618,7 +4784,7 @@ static inline int __resume(struct venus_hfi_device *device)
 
 	dprintk(VIDC_PROF, "Resumed from power collapse\n");
 exit:
-
+	/* Don't reset skip_pc_count for SYS_PC_PREP cmd */
 	if (device->last_packet_type != HFI_CMD_SYS_PC_PREP)
 		device->skip_pc_count = 0;
 	return rc;
@@ -4635,6 +4801,7 @@ static int __load_fw(struct venus_hfi_device *device)
 {
 	int rc = 0;
 
+	/* Initialize resources */
 	rc = __init_resources(device, device->res);
 	if (rc) {
 		dprintk(VIDC_ERR, "Failed to init resources: %d\n", rc);

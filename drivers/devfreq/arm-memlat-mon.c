@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) 2014-2018, 2019, The Linux Foundation. All rights reserved.
+ */
+
 #define pr_fmt(fmt) "arm-memlat-mon: " fmt
 
 #include <linux/kernel.h>
@@ -50,6 +55,37 @@ struct cpu_data {
 	unsigned long stall_pct;
 };
 
+/**
+ * struct memlat_mon - A specific consumer of cpu_grp generic counters.
+ *
+ * @is_active:			Whether or not this mon is currently running
+ *				memlat.
+ * @cpus:			CPUs this mon votes on behalf of. Must be a
+ *				subset of @cpu_grp's CPUs. If no CPUs provided,
+ *				defaults to using all of @cpu_grp's CPUs.
+ * @miss_ev_id:			The event code corresponding to the @miss_ev
+ *				perf event. Will be 0 for compute.
+ * @access_ev_id:		The event code corresponding to the @access_ev
+ *				perf event. Optional - only needed for writeback
+ *				percent.
+ * @wb_ev_id:			The event code corresponding to the @wb_ev perf
+ *				event. Optional - only needed for writeback
+ *				percent.
+ * @miss_ev:			The cache miss perf event exclusive to this
+ *				mon. Will be NULL for compute.
+ * @access_ev:			The cache access perf event exclusive to this
+ *				mon. Optional - only needed for writeback
+ *				percent.
+ * @wb_ev:			The cache writeback perf event exclusive to this
+ *				mon. Optional - only needed for writeback
+ *				percent.
+ * @requested_update_ms:	The mon's desired polling rate. The lowest
+ *				@requested_update_ms of all mons determines
+ *				@cpu_grp's update_ms.
+ * @hw:				The memlat_hwmon struct corresponding to this
+ *				mon's specific memlat instance.
+ * @cpu_grp:			The cpu_grp who owns this mon.
+ */
 struct memlat_mon {
 	bool			is_active;
 	cpumask_t		cpus;
@@ -65,6 +101,29 @@ struct memlat_mon {
 	struct memlat_cpu_grp	*cpu_grp;
 };
 
+/**
+ * struct memlat_cpu_grp - A coordinator of both HW reads and devfreq updates
+ * for one or more memlat_mons.
+ *
+ * @cpus:			The CPUs this cpu_grp will read events from.
+ * @common_ev_ids:		The event codes of the events all mons need.
+ * @cpus_data:			The cpus data array of length #cpus. Includes
+ *				event_data of all the events all mons need as
+ *				well as common computed cpu data like freq.
+ * @last_update_ts:		Used to avoid redundant reads.
+ * @last_ts_delta_us:		The time difference between the most recent
+ *				update and the one before that. Used to compute
+ *				effective frequency.
+ * @work:			The delayed_work used for handling updates.
+ * @update_ms:			The frequency with which @work triggers.
+ * @num_mons:		The number of @mons for this cpu_grp.
+ * @num_inited_mons:	The number of @mons who have probed.
+ * @num_active_mons:	The number of @mons currently running
+ *				memlat.
+ * @mons:			All of the memlat_mon structs representing
+ *				the different voters who share this cpu_grp.
+ * @mons_lock:		A lock used to protect the @mons.
+ */
 struct memlat_cpu_grp {
 	cpumask_t		cpus;
 	unsigned int		common_ev_ids[NUM_COMMON_EVS];
@@ -95,16 +154,6 @@ struct memlat_mon_spec {
 #define to_mon(hwmon) container_of(hwmon, struct memlat_mon, hw)
 
 static struct workqueue_struct *memlat_wq;
-
-#define LEGACY_MAX_CPU_GRPS 4
-#define LEGACY_MAX_MONS_PER_GRP 8
-struct legacy_grp_entry {
-	cpumask_t cpus;
-	struct memlat_cpu_grp *grp;
-};
-static struct legacy_grp_entry legacy_grps[LEGACY_MAX_CPU_GRPS];
-static unsigned int num_legacy_grps;
-static DEFINE_MUTEX(legacy_grp_lock);
 
 #define MAX_COUNT_LIM 0xFFFFFFFFFFFFFFFF
 static inline void read_event(struct event_data *event)
@@ -402,6 +451,11 @@ static void stop_hwmon(struct memlat_hwmon *hw)
 	mutex_unlock(&cpu_grp->mons_lock);
 }
 
+/**
+ * We should set update_ms to the lowest requested_update_ms of all of the
+ * active mons, or 0 (i.e. stop polling) if ALL active mons have 0.
+ * This is expected to be called with cpu_grp->mons_lock taken.
+ */
 static void set_update_ms(struct memlat_cpu_grp *cpu_grp)
 {
 	struct memlat_mon *mon;
@@ -579,78 +633,11 @@ static int memlat_mon_probe(struct platform_device *pdev, bool is_compute)
 
 	cpu_grp = dev_get_drvdata(dev->parent);
 	if (!cpu_grp) {
-		cpumask_t mon_cpus = CPU_MASK_NONE;
-		cpumask_t grp_cpus = CPU_MASK_NONE;
-		unsigned int grp_idx, c;
-		int first_cpu;
-
-		if (get_mask_from_dev_handle(pdev, &mon_cpus)) {
-			dev_err(dev, "Mon initialized without cpu_grp or cpulist.\n");
-			return -ENODEV;
-		}
-
-		first_cpu = cpumask_first(&mon_cpus);
-		for_each_possible_cpu(c) {
-			if ((first_cpu < 4 && c < 4) || (first_cpu >= 4 && c >= 4))
-				cpumask_set_cpu(c, &grp_cpus);
-		}
-		if (!cpumask_subset(&mon_cpus, &grp_cpus))
-			cpumask_copy(&grp_cpus, &mon_cpus);
-
-		mutex_lock(&legacy_grp_lock);
-		for (grp_idx = 0; grp_idx < num_legacy_grps; grp_idx++) {
-			if (cpumask_subset(&mon_cpus, &legacy_grps[grp_idx].cpus)) {
-				cpu_grp = legacy_grps[grp_idx].grp;
-				break;
-			}
-		}
-
-		if (!cpu_grp) {
-			unsigned int grp_ncpus;
-
-			if (num_legacy_grps >= LEGACY_MAX_CPU_GRPS) {
-				mutex_unlock(&legacy_grp_lock);
-				return -ENOMEM;
-			}
-			cpu_grp = kzalloc(sizeof(*cpu_grp), GFP_KERNEL);
-			if (!cpu_grp) {
-				mutex_unlock(&legacy_grp_lock);
-				return -ENOMEM;
-			}
-			cpumask_copy(&cpu_grp->cpus, &grp_cpus);
-			cpu_grp->mons = kcalloc(LEGACY_MAX_MONS_PER_GRP,
-						sizeof(*cpu_grp->mons), GFP_KERNEL);
-			grp_ncpus = cpumask_weight(&cpu_grp->cpus);
-			cpu_grp->cpus_data = kcalloc(grp_ncpus,
-						sizeof(*cpu_grp->cpus_data), GFP_KERNEL);
-			if (!cpu_grp->mons || !cpu_grp->cpus_data) {
-				kfree(cpu_grp->mons);
-				kfree(cpu_grp->cpus_data);
-				kfree(cpu_grp);
-				mutex_unlock(&legacy_grp_lock);
-				return -ENOMEM;
-			}
-			cpu_grp->common_ev_ids[INST_IDX] = INST_EV;
-			cpu_grp->common_ev_ids[CYC_IDX] = CYC_EV;
-			cpu_grp->common_ev_ids[STALL_IDX] = 0;
-			cpu_grp->num_mons = 0;
-			cpu_grp->num_inited_mons = 0;
-			mutex_init(&cpu_grp->mons_lock);
-			cpu_grp->update_ms = DEFAULT_UPDATE_MS;
-
-			cpumask_copy(&legacy_grps[num_legacy_grps].cpus, &grp_cpus);
-			legacy_grps[num_legacy_grps].grp = cpu_grp;
-			num_legacy_grps++;
-		}
-		mutex_unlock(&legacy_grp_lock);
+		dev_err(dev, "Mon initialized without cpu_grp.\n");
+		return -ENODEV;
 	}
 
 	mutex_lock(&cpu_grp->mons_lock);
-	if (cpu_grp->num_inited_mons >= LEGACY_MAX_MONS_PER_GRP &&
-	    !dev_get_drvdata(dev->parent)) {
-		ret = -ENOMEM;
-		goto unlock_out;
-	}
 	mon = &cpu_grp->mons[cpu_grp->num_inited_mons];
 	mon->is_active = false;
 	mon->requested_update_ms = 0;
@@ -697,6 +684,9 @@ static int memlat_mon_probe(struct platform_device *pdev, bool is_compute)
 		hw->get_child_of_node = &parse_child_nodes;
 	hw->request_update_ms = &request_update_ms;
 
+	/*
+	 * Compute mons rely solely on common events.
+	 */
 	if (is_compute) {
 		mon->miss_ev_id = 0;
 		mon->access_ev_id = 0;
@@ -757,11 +747,8 @@ static int memlat_mon_probe(struct platform_device *pdev, bool is_compute)
 		ret = register_memlat(dev, hw);
 	}
 
-	if (!ret) {
+	if (!ret)
 		cpu_grp->num_inited_mons++;
-		if (cpu_grp->num_inited_mons > cpu_grp->num_mons)
-			cpu_grp->num_mons = cpu_grp->num_inited_mons;
-	}
 
 unlock_out:
 	mutex_unlock(&cpu_grp->mons_lock);
@@ -791,7 +778,9 @@ static int arm_memlat_mon_driver_probe(struct platform_device *pdev)
 		ret = memlat_mon_probe(pdev, true);
 		break;
 	default:
-
+		/*
+		 * This should never happen.
+		 */
 		dev_err(dev, "Invalid memlat mon type specified: %u\n", type);
 		return -EINVAL;
 	}
@@ -814,8 +803,6 @@ static const struct of_device_id memlat_match_table[] = {
 	{ .compatible = "qcom,arm-memlat-cpugrp", .data = &spec[0] },
 	{ .compatible = "qcom,arm-memlat-mon", .data = &spec[1] },
 	{ .compatible = "qcom,arm-compute-mon", .data = &spec[2] },
-	{ .compatible = "qcom,arm-cpu-mon", .data = &spec[2] },
-	{ .compatible = "qcom,arm-cpu-mon", .data = &spec[2] },
 	{}
 };
 

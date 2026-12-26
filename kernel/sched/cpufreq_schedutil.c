@@ -769,7 +769,7 @@ static ssize_t hispeed_freq_store(struct gov_attr_set *attr_set,
 			if (sg_policy->policy->cpu == 4)
 				val = 1920000;
 			else if (sg_policy->policy->cpu == 7)
-				val = 2534400;
+				val = 2745600;
 		}
 	}
 	tunables->hispeed_freq = val;

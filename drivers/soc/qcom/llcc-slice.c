@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
+ */
+
 #include <linux/bitmap.h>
 #include <linux/bitops.h>
 #include <linux/device.h>
@@ -5,7 +10,6 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
-#include <linux/of_address.h>
 #include <linux/of_device.h>
 #include <linux/regmap.h>
 #include <linux/slab.h>
@@ -57,6 +61,13 @@ static const struct regmap_config llcc_regmap_config = {
 	.fast_io = true,
 };
 
+/**
+ * llcc_slice_getd - get llcc slice descriptor
+ * @uid: usecase_id for the client
+ *
+ * A pointer to llcc slice descriptor will be returned on success and
+ * and error pointer is returned on failure
+ */
 struct llcc_slice_desc *llcc_slice_getd(u32 uid)
 {
 	const struct llcc_slice_config *cfg;
@@ -84,6 +95,10 @@ struct llcc_slice_desc *llcc_slice_getd(u32 uid)
 }
 EXPORT_SYMBOL_GPL(llcc_slice_getd);
 
+/**
+ * llcc_slice_putd - llcc slice descritpor
+ * @desc: Pointer to llcc slice descriptor
+ */
 void llcc_slice_putd(struct llcc_slice_desc *desc)
 {
 	kfree(desc);
@@ -101,12 +116,14 @@ static int llcc_update_act_ctrl(u32 sid,
 	act_ctrl_reg = LLCC_TRP_ACT_CTRLn(sid);
 	status_reg = LLCC_TRP_STATUSn(sid);
 
+	/* Set the ACTIVE trigger */
 	act_ctrl_reg_val |= ACT_CTRL_ACT_TRIG;
 	ret = regmap_write(drv_data->bcast_regmap, act_ctrl_reg,
 						act_ctrl_reg_val);
 	if (ret)
 		return ret;
 
+	/* Clear the ACTIVE trigger */
 	act_ctrl_reg_val &= ~ACT_CTRL_ACT_TRIG;
 	ret = regmap_write(drv_data->bcast_regmap, act_ctrl_reg,
 						 act_ctrl_reg_val);
@@ -119,6 +136,13 @@ static int llcc_update_act_ctrl(u32 sid,
 	return ret;
 }
 
+/**
+ * llcc_slice_activate - Activate the llcc slice
+ * @desc: Pointer to llcc slice descriptor
+ *
+ * A value of zero will be returned on success and a negative errno will
+ * be returned in error cases
+ */
 int llcc_slice_activate(struct llcc_slice_desc *desc)
 {
 	int ret;
@@ -146,6 +170,13 @@ int llcc_slice_activate(struct llcc_slice_desc *desc)
 }
 EXPORT_SYMBOL_GPL(llcc_slice_activate);
 
+/**
+ * llcc_slice_deactivate - Deactivate the llcc slice
+ * @desc: Pointer to llcc slice descriptor
+ *
+ * A value of zero will be returned on success and a negative errno will
+ * be returned in error cases
+ */
 int llcc_slice_deactivate(struct llcc_slice_desc *desc)
 {
 	u32 act_ctrl_val;
@@ -172,12 +203,20 @@ int llcc_slice_deactivate(struct llcc_slice_desc *desc)
 }
 EXPORT_SYMBOL_GPL(llcc_slice_deactivate);
 
+/**
+ * llcc_get_slice_id - return the slice id
+ * @desc: Pointer to llcc slice descriptor
+ */
 int llcc_get_slice_id(struct llcc_slice_desc *desc)
 {
 	return desc->slice_id;
 }
 EXPORT_SYMBOL_GPL(llcc_get_slice_id);
 
+/**
+ * llcc_get_slice_size - return the slice id
+ * @desc: Pointer to llcc slice descriptor
+ */
 size_t llcc_get_slice_size(struct llcc_slice_desc *desc)
 {
 	return desc->slice_size;
@@ -221,6 +260,12 @@ static int qcom_llcc_cfg_program(struct platform_device *pdev)
 
 		max_cap_cacheline = MAX_CAP_TO_BYTES(llcc_table[i].max_cap);
 
+		/* LLCC instances can vary for each target.
+		 * The SW writes to broadcast register which gets propagated
+		 * to each llcc instace (llcc0,.. llccN).
+		 * Since the size of the memory is divided equally amongst the
+		 * llcc instances, we need to configure the max cap accordingly.
+		 */
 		max_cap_cacheline = max_cap_cacheline / drv_data->num_banks;
 		max_cap_cacheline >>= CACHE_LINE_SIZE_SHIFT;
 		attr1_val |= max_cap_cacheline << ATTR1_MAX_CAP_SHIFT;
@@ -288,40 +333,20 @@ int qcom_llcc_probe(struct platform_device *pdev,
 
 	banks_res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
 							"llcc_base");
-	if (!banks_res && dev->parent && dev->parent->of_node) {
-		struct resource parent_res;
-		u32 bcast_off = 0;
-
-		ret = of_address_to_resource(dev->parent->of_node, 0,
-					     &parent_res);
-		if (ret)
-			return ret;
-		ret = of_property_read_u32(dev->parent->of_node,
-					   "qcom,llcc-broadcast-off",
-					   &bcast_off);
-		if (ret)
-			return ret;
-		banks_base = devm_ioremap(dev, parent_res.start,
-					  resource_size(&parent_res));
-		if (!banks_base)
-			return -ENOMEM;
-		bcast_base = banks_base + bcast_off;
-	} else {
-		banks_base = devm_ioremap_resource(&pdev->dev, banks_res);
-		if (IS_ERR(banks_base))
-			return PTR_ERR(banks_base);
-
-		bcast_res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
-							"llcc_broadcast_base");
-		bcast_base = devm_ioremap_resource(&pdev->dev, bcast_res);
-		if (IS_ERR(bcast_base))
-			return PTR_ERR(bcast_base);
-	}
+	banks_base = devm_ioremap_resource(&pdev->dev, banks_res);
+	if (IS_ERR(banks_base))
+		return PTR_ERR(banks_base);
 
 	drv_data->regmap = devm_regmap_init_mmio(dev, banks_base,
 					&llcc_regmap_config);
 	if (IS_ERR(drv_data->regmap))
 		return PTR_ERR(drv_data->regmap);
+
+	bcast_res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
+						"llcc_broadcast_base");
+	bcast_base = devm_ioremap_resource(&pdev->dev, bcast_res);
+	if (IS_ERR(bcast_base))
+		return PTR_ERR(bcast_base);
 
 	drv_data->bcast_regmap = devm_regmap_init_mmio(dev, bcast_base,
 					&llcc_regmap_config);

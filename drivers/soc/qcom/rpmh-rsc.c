@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
+ */
+
 #define pr_fmt(fmt) "%s " fmt, KBUILD_MODNAME
 
 #include <linux/atomic.h>
@@ -28,12 +33,14 @@
 #define RSC_DRV_TCS_OFFSET		672
 #define RSC_DRV_CMD_OFFSET		20
 
+/* DRV Configuration Information Register */
 #define DRV_PRNT_CHLD_CONFIG		0x0C
 #define DRV_NUM_TCS_MASK		0x3F
 #define DRV_NUM_TCS_SHIFT		6
 #define DRV_NCPT_MASK			0x1F
 #define DRV_NCPT_SHIFT			27
 
+/* Register offsets */
 #define RSC_DRV_IRQ_ENABLE		0x00
 #define RSC_DRV_IRQ_STATUS		0x04
 #define RSC_DRV_IRQ_CLEAR		0x08
@@ -50,12 +57,14 @@
 #define TCS_AMC_MODE_ENABLE		BIT(16)
 #define TCS_AMC_MODE_TRIGGER		BIT(24)
 
+/* TCS CMD register bit mask */
 #define CMD_MSGID_LEN			8
 #define CMD_MSGID_RESP_REQ		BIT(8)
 #define CMD_MSGID_WRITE			BIT(16)
 #define CMD_STATUS_ISSUED		BIT(8)
 #define CMD_STATUS_COMPL		BIT(16)
 
+/* PDC wakeup */
 #define RSC_PDC_DATA_SIZE		2
 #define RSC_PDC_DRV_DATA		0x38
 #define RSC_PDC_DATA_OFFSET		0x08
@@ -68,19 +77,8 @@ static const char * const accl_str[] = {
 };
 
 bool rpmh_standalone;
-static struct rsc_drv *__rsc_drv[4];
+static struct rsc_drv *__rsc_drv[2];
 static int __rsc_count;
-
-struct rsc_drv *rpmh_rsc_get_apps_drv(void)
-{
-	int i;
-
-	for (i = 0; i < __rsc_count; i++) {
-		if (__rsc_drv[i] && __rsc_drv[i]->id == 2)
-			return __rsc_drv[i];
-	}
-	return __rsc_count > 0 ? __rsc_drv[0] : NULL;
-}
 
 static u32 read_tcs_reg(struct rsc_drv *drv, int reg, int tcs_id, int cmd_id)
 {
@@ -148,6 +146,11 @@ done:
 	return ret;
 }
 
+/**
+ * rpmh_rsc_invalidate - Invalidate sleep and wake TCSes
+ *
+ * @drv: the RSC controller
+ */
 int rpmh_rsc_invalidate(struct rsc_drv *drv)
 {
 	int ret;
@@ -179,6 +182,14 @@ static struct tcs_group *get_tcs_for_msg(struct rsc_drv *drv,
 		return ERR_PTR(-EINVAL);
 	}
 
+	/*
+	 * If we are making an active request on a RSC that does not have a
+	 * dedicated TCS for active state use, then re-purpose a wake TCS to
+	 * send active votes.
+	 * NOTE: The driver must be aware that this RSC does not have a
+	 * dedicated AMC, and therefore would invalidate the sleep and wake
+	 * TCSes before making an active state request.
+	 */
 	tcs = get_tcs_of_type(drv, type);
 	if (msg->state == RPMH_ACTIVE_ONLY_STATE && !tcs->num_tcs) {
 		tcs = get_tcs_of_type(drv, WAKE_TCS);
@@ -211,6 +222,11 @@ static void __tcs_trigger(struct rsc_drv *drv, int tcs_id, bool trigger)
 {
 	u32 enable;
 
+	/*
+	 * HW req: Clear the DRV_CONTROL and enable TCS again
+	 * While clearing ensure that the AMC mode trigger is cleared
+	 * and then the mode enable is cleared.
+	 */
 	enable = read_tcs_reg(drv, RSC_DRV_CONTROL, tcs_id, 0);
 	enable &= ~TCS_AMC_MODE_TRIGGER;
 	write_tcs_reg_sync(drv, RSC_DRV_CONTROL, tcs_id, enable);
@@ -218,7 +234,7 @@ static void __tcs_trigger(struct rsc_drv *drv, int tcs_id, bool trigger)
 	write_tcs_reg_sync(drv, RSC_DRV_CONTROL, tcs_id, enable);
 
 	if (trigger) {
-
+		/* Enable the AMC mode on the TCS and then trigger the TCS */
 		enable = TCS_AMC_MODE_ENABLE;
 		write_tcs_reg_sync(drv, RSC_DRV_CONTROL, tcs_id, enable);
 		enable |= TCS_AMC_MODE_TRIGGER;
@@ -239,6 +255,9 @@ static inline void enable_tcs_irq(struct rsc_drv *drv, int tcs_id, bool enable)
 	write_tcs_reg(drv, RSC_DRV_IRQ_ENABLE, 0, data);
 }
 
+/**
+ * tcs_tx_done: TX Done interrupt handler
+ */
 static irqreturn_t tcs_tx_done(int irq, void *p)
 {
 	struct rsc_drv *drv = p;
@@ -275,13 +294,22 @@ static irqreturn_t tcs_tx_done(int irq, void *p)
 		ipc_log_string(drv->ipc_log_ctx,
 			       "IRQ response: m=%d err=%d", i, err);
 
+		/*
+		 * if wake tcs was re-purposed for sending active
+		 * votes, clear AMC trigger & enable modes and
+		 * disable interrupt for this TCS
+		 */
 		if (!drv->tcs[ACTIVE_TCS].num_tcs) {
 			__tcs_trigger(drv, i, false);
-
+			/*
+			 * Disable interrupt for this TCS to avoid being
+			 * spammed with interrupts coming when the solver
+			 * sends its wake votes.
+			 */
 			enable_tcs_irq(drv, i, false);
 		}
 skip:
-
+		/* Reclaim the TCS */
 		write_tcs_reg(drv, RSC_DRV_CMD_ENABLE, i, 0);
 		write_tcs_reg(drv, RSC_DRV_CMD_WAIT_FOR_CMPL, i, 0);
 		write_tcs_reg(drv, RSC_DRV_IRQ_CLEAR, 0, BIT(i));
@@ -383,7 +411,10 @@ static int tcs_write(struct rsc_drv *drv, const struct tcs_request *msg)
 		ret = -EINVAL;
 		goto done_write;
 	}
-
+	/*
+	 * The h/w does not like if we send a request to the same address,
+	 * when one is already in-flight or being processed.
+	 */
 	ret = check_for_req_inflight(drv, tcs, msg);
 	if (ret) {
 		goto done_write;
@@ -408,6 +439,16 @@ done_write:
 	return ret;
 }
 
+/**
+ * rpmh_rsc_send_data: Validate the incoming message and write to the
+ * appropriate TCS block.
+ *
+ * @drv: the controller
+ * @msg: the data to be sent
+ *
+ * Return: 0 on success, -EINVAL on error.
+ * Note: This call blocks until a valid data is written to the TCS.
+ */
 int rpmh_rsc_send_data(struct rsc_drv *drv, const struct tcs_request *msg)
 {
 	int ret;
@@ -435,6 +476,7 @@ static int find_match(const struct tcs_group *tcs, const struct tcs_cmd *cmd,
 {
 	int i, j;
 
+	/* Check for already cached commands */
 	for_each_set_bit(i, tcs->slots, MAX_TCS_SLOTS) {
 		if (tcs->cmd_cache[i] != cmd[0].addr)
 			continue;
@@ -460,10 +502,12 @@ static int find_slots(struct tcs_group *tcs, const struct tcs_request *msg,
 	int slot, offset;
 	int i = 0;
 
+	/* Find if we already have the msg in our TCS */
 	slot = find_match(tcs, msg->cmds, msg->num_cmds);
 	if (slot >= 0)
 		goto copy_data;
 
+	/* Do over, until we can fit the full payload in a TCS */
 	do {
 		slot = bitmap_find_next_zero_area(tcs->slots, MAX_TCS_SLOTS,
 						  i, msg->num_cmds, 0);
@@ -474,7 +518,7 @@ static int find_slots(struct tcs_group *tcs, const struct tcs_request *msg,
 
 copy_data:
 	bitmap_set(tcs->slots, slot, msg->num_cmds);
-
+	/* Copy the addresses of the resources over to the slots */
 	for (i = 0; i < msg->num_cmds; i++)
 		tcs->cmd_cache[slot + i] = msg->cmds[i].addr;
 
@@ -496,7 +540,7 @@ static int tcs_ctrl_write(struct rsc_drv *drv, const struct tcs_request *msg)
 		return PTR_ERR(tcs);
 
 	spin_lock(&drv->lock);
-
+	/* find the TCS id and the command in the TCS to write to */
 	ret = find_slots(tcs, msg, &tcs_id, &cmd_id);
 	if (!ret)
 		__tcs_buffer_write(drv, tcs_id, cmd_id, msg);
@@ -505,11 +549,24 @@ static int tcs_ctrl_write(struct rsc_drv *drv, const struct tcs_request *msg)
 	return ret;
 }
 
+/**
+ *  rpmh_rsc_mode_solver_set: Enable/disable solver mode
+ *
+ *  @drv: The controller
+ *
+ *  enable: boolean state to be set - true/false
+ */
 void rpmh_rsc_mode_solver_set(struct rsc_drv *drv, bool enable)
 {
 	int m;
 	struct tcs_group *tcs = get_tcs_of_type(drv, ACTIVE_TCS);
 
+	/*
+	 * If we made an active request on a RSC that does not have a
+	 * dedicated TCS for active state use, then re-purposed wake TCSes
+	 * should be checked for not busy, because we used wake TCSes for
+	 * active requests in this case.
+	 */
 	if (!tcs->num_tcs)
 		tcs = get_tcs_of_type(drv, WAKE_TCS);
 again:
@@ -524,6 +581,13 @@ again:
 	spin_unlock(&drv->lock);
 }
 
+/**
+ *  rpmh_rsc_ctrlr_is_idle: Check if any of the AMCs are busy.
+ *
+ *  @drv: The controller
+ *
+ *  Returns true if the TCSes are engaged in handling requests.
+ */
 bool rpmh_rsc_ctrlr_is_idle(struct rsc_drv *drv)
 {
 	int m;
@@ -537,6 +601,14 @@ bool rpmh_rsc_ctrlr_is_idle(struct rsc_drv *drv)
 	return true;
 }
 
+/**
+ * rpmh_rsc_write_ctrl_data: Write request to the controller
+ *
+ * @drv: the controller
+ * @msg: the data to be written to the controller
+ *
+ * There is no response returned for writing the request to the controller.
+ */
 int rpmh_rsc_write_ctrl_data(struct rsc_drv *drv, const struct tcs_request *msg)
 {
 	if (!msg || !msg->cmds || !msg->num_cmds ||
@@ -545,6 +617,7 @@ int rpmh_rsc_write_ctrl_data(struct rsc_drv *drv, const struct tcs_request *msg)
 		return -EINVAL;
 	}
 
+	/* Data sent to this API will not be sent immediately */
 	if (msg->state == RPMH_ACTIVE_ONLY_STATE)
 		return -EINVAL;
 
@@ -562,7 +635,7 @@ int rpmh_rsc_write_pdc_data(struct rsc_drv *drv, const struct tcs_request *msg)
 
 	for (i = 0; i < msg->num_cmds; i++) {
 		cmd = &msg->cmds[i];
-
+		/* Only data is write capable */
 		writel_relaxed(cmd->data, addr);
 		trace_rpmh_send_msg(drv, RSC_PDC_DRV_DATA, i, 0, cmd);
 		ipc_log_string(drv->ipc_log_ctx,
@@ -667,6 +740,12 @@ void rpmh_rsc_debug(struct rsc_drv *drv, struct completion *compl)
 	else if (irq_sts)
 		pr_warn("ERROR:Possible lockup in Linux\n");
 
+	/*
+	 * The TCS(s) are busy waiting, we have no way to recover from this.
+	 * If this debug function is called, we assume it's because timeout
+	 * has happened.
+	 * Crash and report.
+	 */
 	BUG_ON(busy);
 }
 
@@ -684,28 +763,16 @@ static int rpmh_probe_tcs_config(struct platform_device *pdev,
 	struct resource *res;
 	char drv_id[10] = {0};
 
-	if (of_device_is_compatible(dn, "qcom,tcs-drv")) {
-		res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-		drv->base = devm_ioremap_resource(&pdev->dev, res);
-		if (IS_ERR(drv->base))
-			return PTR_ERR(drv->base);
+	snprintf(drv_id, ARRAY_SIZE(drv_id), "drv-%d", drv->id);
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, drv_id);
+	drv->base = devm_ioremap_resource(&pdev->dev, res);
+	if (IS_ERR(drv->base))
+		return PTR_ERR(drv->base);
 
-		res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
-		drv->tcs_base = devm_ioremap_resource(&pdev->dev, res);
-		if (IS_ERR(drv->tcs_base))
-			return PTR_ERR(drv->tcs_base);
-	} else {
-		snprintf(drv_id, ARRAY_SIZE(drv_id), "drv-%d", drv->id);
-		res = platform_get_resource_byname(pdev, IORESOURCE_MEM, drv_id);
-		drv->base = devm_ioremap_resource(&pdev->dev, res);
-		if (IS_ERR(drv->base))
-			return PTR_ERR(drv->base);
-
-		ret = of_property_read_u32(dn, "qcom,tcs-offset", &offset);
-		if (ret)
-			return ret;
-		drv->tcs_base = drv->base + offset;
-	}
+	ret = of_property_read_u32(dn, "qcom,tcs-offset", &offset);
+	if (ret)
+		return ret;
+	drv->tcs_base = drv->base + offset;
 
 	config = readl_relaxed(drv->base + DRV_PRNT_CHLD_CONFIG);
 
@@ -756,6 +823,10 @@ static int rpmh_probe_tcs_config(struct platform_device *pdev,
 		tcs->offset = st;
 		st += tcs->num_tcs;
 
+		/*
+		 * Allocate memory to cache sleep and wake requests to
+		 * avoid reading TCS register memory.
+		 */
 		if (tcs->type == ACTIVE_TCS)
 			continue;
 
@@ -777,6 +848,10 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
 	struct rsc_drv *drv;
 	int ret, irq;
 
+	/*
+	 * Even though RPMh doesn't directly use cmd-db, all of its children
+	 * do. To avoid adding this check to our children we'll do it now.
+	 */
 	ret = cmd_db_ready();
 	if (ret) {
 		if (ret != -EPROBE_DEFER)
@@ -807,8 +882,7 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
 	drv->in_solver_mode = false;
 	bitmap_zero(drv->tcs_in_use, MAX_TCS_NR);
 
-	irq = platform_get_irq(pdev,
-			of_device_is_compatible(dn, "qcom,tcs-drv") ? 0 : drv->id);
+	irq = platform_get_irq(pdev, drv->id);
 	if (irq < 0)
 		return irq;
 
@@ -820,6 +894,7 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	/* Enable the active TCS to send requests immediately */
 	write_tcs_reg(drv, RSC_DRV_IRQ_ENABLE, 0, drv->tcs[ACTIVE_TCS].mask);
 
 	spin_lock_init(&drv->client.cache_lock);
@@ -830,15 +905,13 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
 						  drv->name, 0);
 
 	dev_set_drvdata(&pdev->dev, drv);
-	if (__rsc_count < ARRAY_SIZE(__rsc_drv))
-		__rsc_drv[__rsc_count++] = drv;
+	__rsc_drv[__rsc_count++] = drv;
 
 	return devm_of_platform_populate(&pdev->dev);
 }
 
 static const struct of_device_id rpmh_drv_match[] = {
 	{ .compatible = "qcom,rpmh-rsc", },
-	{ .compatible = "qcom,tcs-drv", },
 	{ }
 };
 

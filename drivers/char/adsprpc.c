@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) 2012-2021, The Linux Foundation. All rights reserved.
+ */
 #include <linux/dma-buf.h>
 #include <linux/dma-mapping.h>
 #include <linux/slab.h>
@@ -73,15 +77,15 @@
 
 #define RPC_TIMEOUT	(5 * HZ)
 #define BALIGN		128
-#define NUM_CHANNELS	4
-#define NUM_SESSIONS	9
+#define NUM_CHANNELS	4	/* adsp, mdsp, slpi, cdsp*/
+#define NUM_SESSIONS	9	/*8 compute, 1 cpz*/
 #define M_FDLIST	(16)
 #define M_CRCLIST	(64)
 #define SESSION_ID_INDEX (30)
 #define FASTRPC_CTX_MAGIC (0xbeeddeed)
 #define FASTRPC_CTX_MAX (256)
 #define FASTRPC_CTXID_MASK (0xFF0)
-#define NUM_DEVICES   2
+#define NUM_DEVICES   2 /* adsprpc-smd, adsprpc-smd-secure */
 #define MINOR_NUM_DEV 0
 #define MINOR_NUM_SECURE_DEV 1
 #define NON_SECURE_CHANNEL 0
@@ -97,6 +101,8 @@
 #define SDSP_DOMAIN_ID (2)
 #define CDSP_DOMAIN_ID (3)
 
+/* ctxid of every message is OR-ed with fl->pd (0/1/2) before */
+/* it is sent to DSP. So mask 2 LSBs to retrieve actual context */
 #define CONTEXT_PD_CHECK (3)
 
 #define RH_CID ADSP_DOMAIN_ID
@@ -109,20 +115,28 @@
 #define FASTRPC_STATIC_HANDLE_MAX (20)
 #define FASTRPC_LATENCY_CTRL_ENB  (1)
 
+/* Maximum PM timeout that can be voted through fastrpc*/
 #define MAX_PM_TIMEOUT_MS 50
 
+/* timeout in us for busy polling after early response from remote processor */
 #define FASTRPC_POLL_TIME (4000)
 
+/* timeout in us for polling without preempt */
 #define FASTRPC_POLL_TIME_WITHOUT_PREEMPT (500)
 
+/* timeout in us for polling completion signal after user early hint */
 #define FASTRPC_USER_EARLY_HINT_TIMEOUT (500)
 
+/* Early wake up poll completion number received from remote processor */
 #define FASTRPC_EARLY_WAKEUP_POLL (0xabbccdde)
 
+/* latency in us, early wake up signal used below this value */
 #define FASTRPC_EARLY_WAKEUP_LATENCY (200)
 
+/* response version number */
 #define FASTRPC_RSP_VERSION2 (2)
 
+/* CPU feature information to DSP */
 #define FASTRPC_CPUINFO_DEFAULT (0)
 #define FASTRPC_CPUINFO_EARLY_WAKEUP (1)
 
@@ -130,6 +144,7 @@
 #define INIT_MEMLEN_MAX  (8*1024*1024)
 #define MAX_CACHE_BUF_SIZE (8*1024*1024)
 
+/* FastRPC remote subsystem state*/
 enum fastrpc_remote_subsys_state {
 	SUBSYSTEM_RESTARTING = 0,
 	SUBSYSTEM_DOWN,
@@ -253,7 +268,7 @@ struct overlap {
 	uintptr_t mstart;
 	uintptr_t mend;
 	uintptr_t offset;
-	int do_cmo;
+	int do_cmo;		/*used for cache maintenance of inrout buffers*/
 };
 
 struct smq_invoke_ctx {
@@ -264,7 +279,7 @@ struct smq_invoke_ctx {
 	int tgid;
 	remote_arg_t *lpra;
 	remote_arg64_t *rpra;
-	remote_arg64_t *lrpra;
+	remote_arg64_t *lrpra;		/* Local copy of rpra for put_args */
 	int *fds;
 	unsigned int *attrs;
 	struct fastrpc_mmap **maps;
@@ -279,11 +294,11 @@ struct smq_invoke_ctx {
 	uint32_t *crc;
 	unsigned int magic;
 	uint64_t ctxid;
-
+	/* response flags from remote processor */
 	enum fastrpc_response_flags rspFlags;
-
+	/* user hint of completion time in us */
 	uint32_t earlyWakeTime;
-
+	/* work done status flag */
 	bool isWorkDone;
 };
 
@@ -321,7 +336,7 @@ struct fastrpc_static_pd {
 };
 
 struct fastrpc_dsp_capabilities {
-	uint32_t is_cached;
+	uint32_t is_cached;	//! Flag if dsp attributes are cached
 	uint32_t dsp_attributes[FASTRPC_MAX_DSP_ATTRIBUTES];
 };
 
@@ -346,13 +361,13 @@ struct fastrpc_channel_ctx {
 	struct secure_vm rhvm;
 	int ramdumpenabled;
 	void *rh_dump_dev;
-
+	/* Indicates, if channel is restricted to secure node only */
 	int secure;
-
+	/* Indicates whether the channel supports unsigned PD */
 	bool unsigned_support;
 	struct fastrpc_dsp_capabilities dsp_cap_kernel;
 	void *ipc_log_ctx;
-
+	/* cpu capabilities shared to DSP */
 	uint64_t cpuinfo_todsp;
 	bool cpuinfo_status;
 	struct smq_invoke_ctx *ctxtable[FASTRPC_CTX_MAX];
@@ -374,13 +389,13 @@ struct fastrpc_apps {
 	unsigned int latency;
 	int rpmsg_register;
 	bool legacy_remote_heap;
-
+	/* Unique job id for each message */
 	uint64_t jobid[NUM_CHANNELS];
 	struct device *secure_dev;
 	struct device *non_secure_dev;
-
+	/* Secure subsystems like ADSP/SLPI will use secure client */
 	struct wakeup_source *wake_source_secure;
-
+	/* Non-secure subsystem like CDSP will use regular client */
 	struct wakeup_source *wake_source;
 	struct qos_cores silvercores;
 	uint32_t max_size_limit;
@@ -407,9 +422,9 @@ struct fastrpc_mmap {
 	int uncached;
 	int secure;
 	uintptr_t attr;
-	bool is_filemap;
-	unsigned int ctx_refs;
-
+	bool is_filemap; /* flag to indicate map used in process init */
+	unsigned int ctx_refs; /* Indicates reference count for context map */
+	/* Map in use for dma handle */
 	unsigned int dma_handle_refs;
 };
 
@@ -469,15 +484,15 @@ struct fastrpc_file {
 	struct mutex pm_qos_mutex;
 	struct mutex map_mutex;
 	struct mutex internal_map_mutex;
-
+	/* Identifies the device (MINOR_NUM_DEV / MINOR_NUM_SECURE_DEV) */
 	int dev_minor;
 	char *debug_buf;
-
+	/* Flag to enable PM wake/relax voting for every remote invoke */
 	int wake_enable;
 	uint32_t ws_timeout;
-
+	/* To indicate attempt has been made to allocate memory for debug_buf */
 	int debug_buf_alloced_attempted;
-
+	/* Flag to indicate dynamic process creation status*/
 	enum fastrpc_process_create_state dsp_process_state;
 	struct completion shutdown;
 };
@@ -614,6 +629,7 @@ static inline int poll_on_early_response(struct smq_invoke_ctx *ctx)
 	uint32_t *crclist, *poll;
 	unsigned int inbufs, outbufs, handles;
 
+	/* calculate poll memory location */
 	inbufs = REMOTE_SCALARS_INBUFS(sc);
 	outbufs = REMOTE_SCALARS_OUTBUFS(sc);
 	handles = REMOTE_SCALARS_INHANDLES(sc) + REMOTE_SCALARS_OUTHANDLES(sc);
@@ -623,6 +639,10 @@ static inline int poll_on_early_response(struct smq_invoke_ctx *ctx)
 	crclist = (uint32_t *)(fdlist + M_FDLIST);
 	poll = (uint32_t *)(crclist + M_CRCLIST);
 
+	/*
+	 * poll on memory for actual completion after receiving
+	 * early response from DSP. Return failure on timeout.
+	 */
 	preempt_disable();
 	for (ii = 0, jj = 0; ii < FASTRPC_POLL_TIME; ii++, jj++) {
 		if (*poll == FASTRPC_EARLY_WAKEUP_POLL) {
@@ -630,7 +650,7 @@ static inline int poll_on_early_response(struct smq_invoke_ctx *ctx)
 			break;
 		}
 		if (jj == FASTRPC_POLL_TIME_WITHOUT_PREEMPT) {
-
+			/* limit preempt disable time with no rescheduling */
 			preempt_enable();
 			mem_barrier();
 			preempt_disable();
@@ -669,7 +689,7 @@ static void fastrpc_buf_free(struct fastrpc_buf *buf, int cache)
 		VERIFY(err, fl->sctx != NULL);
 		if (err)
 			goto bail;
-		if (fl->sctx->smmu.cb && fl->cid != SDSP_DOMAIN_ID)
+		if (fl->sctx->smmu.cb)
 			buf->phys &= ~((uint64_t)fl->sctx->smmu.cb << 32);
 		cid = fl->cid;
 		VERIFY(err, cid >= ADSP_DOMAIN_ID && cid < NUM_CHANNELS);
@@ -822,7 +842,7 @@ static int fastrpc_mmap_remove(struct fastrpc_file *fl, uintptr_t va,
 	hlist_for_each_entry_safe(map, n, &me->maps, hn) {
 		if (map->refs == 1 && map->raddr == va &&
 			map->raddr + map->len == va + len &&
-
+			/* Remove map if not used in process initialization */
 			!map->is_filemap) {
 			match = map;
 			hlist_del_init(&map->hn);
@@ -835,14 +855,14 @@ static int fastrpc_mmap_remove(struct fastrpc_file *fl, uintptr_t va,
 		return 0;
 	}
 	hlist_for_each_entry_safe(map, n, &fl->maps, hn) {
-
+		/* Remove if only one reference map and no context map */
 		if (map->refs == 1 &&
 			!map->ctx_refs &&
 			map->raddr == va &&
 			map->raddr + map->len == va + len &&
-
+			/* Remove map only if it isn't being used by DSP */
 			!map->dma_handle_refs &&
-
+			/* Remove map if not used in process initialization */
 			!map->is_filemap) {
 			match = map;
 			hlist_del_init(&map->hn);
@@ -892,7 +912,10 @@ static void fastrpc_mmap_free(struct fastrpc_mmap *map, uint32_t flags)
 	} else {
 		if (map->refs)
 			map->refs--;
-
+		/* flags is passed as 1 during fastrpc_file_free
+		 * (ie process exit), so that maps will be cleared
+		 * even though references are present.
+		 */
 		if (!map->refs && !map->ctx_refs && !map->dma_handle_refs)
 			hlist_del_init(&map->hn);
 		if (map->refs > 0 && !flags)
@@ -1090,7 +1113,10 @@ static int fastrpc_mmap_create(struct fastrpc_file *fl, int fd,
 				DMA_ATTR_SKIP_CPU_SYNC;
 		else if (map->attr & FASTRPC_ATTR_COHERENT)
 			map->attach->dma_map_attrs |= DMA_ATTR_FORCE_COHERENT;
-
+		/*
+		 * Skip CPU sync if IO Cohernecy is not supported
+		 * as we flush later
+		 */
 		else if (!sess->smmu.coherent)
 			map->attach->dma_map_attrs |= DMA_ATTR_SKIP_CPU_SYNC;
 
@@ -1107,8 +1133,7 @@ static int fastrpc_mmap_create(struct fastrpc_file *fl, int fd,
 		map->phys = sg_dma_address(map->table->sgl);
 
 		if (sess->smmu.cb) {
-			if (fl->cid != SDSP_DOMAIN_ID)
-				map->phys += ((uint64_t)sess->smmu.cb << 32);
+			map->phys += ((uint64_t)sess->smmu.cb << 32);
 			for_each_sg(map->table->sgl, sgl, map->table->nents,
 				sgl_index)
 				map->size += sg_dma_len(sgl);
@@ -1189,7 +1214,7 @@ static int fastrpc_buf_alloc(struct fastrpc_file *fl, size_t size,
 	}
 
 	if (!remote) {
-
+		/* find the smallest buffer that fits in the cache */
 		spin_lock(&fl->hlock);
 		hlist_for_each_entry_safe(buf, n, &fl->cached_bufs, hn) {
 			if (buf->size >= size && (!fr || fr->size > buf->size))
@@ -1227,7 +1252,7 @@ static int fastrpc_buf_alloc(struct fastrpc_file *fl, size_t size,
 						(dma_addr_t *)&buf->phys,
 						GFP_KERNEL, buf->dma_attr);
 	if (IS_ERR_OR_NULL(buf->virt)) {
-
+		/* free cache and retry */
 		fastrpc_cached_buf_list_free(fl);
 		buf->virt = dma_alloc_attrs(fl->sctx->smmu.dev, buf->size,
 					(dma_addr_t *)&buf->phys, GFP_KERNEL,
@@ -1240,7 +1265,7 @@ static int fastrpc_buf_alloc(struct fastrpc_file *fl, size_t size,
 			current->comm, __func__, size, buf->virt);
 		goto bail;
 	}
-	if (fl->sctx->smmu.cb && fl->cid != SDSP_DOMAIN_ID)
+	if (fl->sctx->smmu.cb)
 		buf->phys += ((uint64_t)fl->sctx->smmu.cb << 32);
 	trace_fastrpc_dma_alloc(cid, buf->phys, size,
 		dma_attr, (int)rflags);
@@ -1271,6 +1296,7 @@ static int fastrpc_buf_alloc(struct fastrpc_file *fl, size_t size,
 		fastrpc_buf_free(buf, 0);
 	return err;
 }
+
 
 static int context_restore_interrupted(struct fastrpc_file *fl,
 				       struct fastrpc_ioctl_invoke_crc *inv,
@@ -1305,9 +1331,9 @@ static int overlap_ptr_cmp(const void *a, const void *b)
 {
 	struct overlap *pa = *((struct overlap **)a);
 	struct overlap *pb = *((struct overlap **)b);
-
+	/* sort with lowest starting buffer first */
 	int st = CMP(pa->start, pb->start);
-
+	/* sort with highest ending buffer first */
 	int ed = CMP(pb->end, pa->end);
 	return st == 0 ? ed : st;
 }
@@ -1381,6 +1407,7 @@ bail:
 		else\
 			memmove((dst), (src), (size));\
 	} while (0)
+
 
 static void context_free(struct smq_invoke_ctx *ctx);
 
@@ -1545,20 +1572,20 @@ static void context_notify_user(struct smq_invoke_ctx *ctx,
 	ctx->retval = retval;
 	switch (rspFlags) {
 	case NORMAL_RESPONSE:
-
+		/* normal response with return value */
 		ctx->retval = retval;
 		ctx->isWorkDone = true;
 		break;
 	case USER_EARLY_SIGNAL:
-
+		/* user hint of approximate time of completion */
 		ctx->earlyWakeTime = earlyWakeTime;
 		break;
 	case EARLY_RESPONSE:
-
+		/* rpc framework early response with return value */
 		ctx->retval = retval;
 		break;
 	case COMPLETE_SIGNAL:
-
+		/* rpc framework signal to clear if pending on ctx */
 		ctx->isWorkDone = true;
 		break;
 	default:
@@ -1593,6 +1620,7 @@ static void fastrpc_notify_users(struct fastrpc_file *me)
 	spin_unlock(&me->hlock);
 }
 
+
 static void fastrpc_notify_users_staticpd_pdr(struct fastrpc_file *me)
 {
 	struct smq_invoke_ctx *ictx;
@@ -1619,6 +1647,7 @@ static void fastrpc_notify_users_staticpd_pdr(struct fastrpc_file *me)
 	}
 	spin_unlock(&me->hlock);
 }
+
 
 static void fastrpc_notify_drivers(struct fastrpc_apps *me, int cid)
 {
@@ -1728,6 +1757,7 @@ static int get_args(uint32_t kernel, struct smq_invoke_ctx *ctx)
 	if (ctx->fl->profile)
 		perf_counter = getperfcounter(ctx->fl, PERF_COUNT);
 
+	/* calculate size of the metadata */
 	rpra = NULL;
 	lrpra = NULL;
 	list = smq_invoke_buf_start(rpra, sc);
@@ -1780,9 +1810,11 @@ static int get_args(uint32_t kernel, struct smq_invoke_ctx *ctx)
 	}
 	mutex_unlock(&ctx->fl->map_mutex);
 
+	/* metalen includes meta data, fds, crc and early wakeup hint */
 	metalen = copylen = (size_t)&ipage[0] + (sizeof(uint64_t) * M_FDLIST) +
 			(sizeof(uint32_t) * M_CRCLIST) + sizeof(earlyHint);
 
+	/* allocate new local rpra buffer */
 	lrpralen = (size_t)&list[0];
 	if (lrpralen) {
 		lrpra = kzalloc(lrpralen, GFP_KERNEL);
@@ -1792,6 +1824,7 @@ static int get_args(uint32_t kernel, struct smq_invoke_ctx *ctx)
 	}
 	ctx->lrpra = lrpra;
 
+	/* calculate len required for copying */
 	for (oix = 0; oix < inbufs + outbufs; ++oix) {
 		int i = ctx->overps[oix]->raix;
 		uintptr_t mstart, mend;
@@ -1812,6 +1845,7 @@ static int get_args(uint32_t kernel, struct smq_invoke_ctx *ctx)
 	}
 	ctx->used = copylen;
 
+	/* allocate new buffer */
 	if (copylen) {
 		err = fastrpc_buf_alloc(ctx->fl, copylen, 0, 0, 0, &ctx->buf);
 		if (err)
@@ -1820,6 +1854,7 @@ static int get_args(uint32_t kernel, struct smq_invoke_ctx *ctx)
 	if (ctx->buf->virt && metalen <= copylen)
 		memset(ctx->buf->virt, 0, metalen);
 
+	/* copy metadata */
 	rpra = ctx->buf->virt;
 	ctx->rpra = rpra;
 	list = smq_invoke_buf_start(rpra, sc);
@@ -1835,6 +1870,7 @@ static int get_args(uint32_t kernel, struct smq_invoke_ctx *ctx)
 		ipage++;
 	}
 
+	/* map ion buffers */
 	PERF(ctx->fl->profile, GET_COUNTER(perf_counter, PERF_MAP),
 	for (i = 0; rpra && i < inbufs + outbufs; ++i) {
 		struct fastrpc_mmap *map = ctx->maps[i];
@@ -1874,13 +1910,16 @@ static int get_args(uint32_t kernel, struct smq_invoke_ctx *ctx)
 		rpra[i].buf.pv = buf;
 	}
 	PERF_END);
-
+	/* Since we are not holidng map_mutex during get args whole time
+	 * it is possible that dma handle map may be removed by some invalid
+	 * fd passed by DSP. Inside the lock check if the map present or not
+	 */
 	mutex_lock(&ctx->fl->map_mutex);
 	for (i = bufs; i < bufs + handles; ++i) {
 		struct fastrpc_mmap *mmap = NULL;
-
+		/* check if map  was created */
 		if (ctx->maps[i]) {
-
+			/* check if map still exist */
 			if (!fastrpc_mmap_find(ctx->fl, ctx->fds[i], 0, 0,
 				0, 0, &mmap)) {
 				if (mmap) {
@@ -1889,7 +1928,7 @@ static int get_args(uint32_t kernel, struct smq_invoke_ctx *ctx)
 				}
 
 			} else {
-
+				/* map already freed by some other call */
 				mutex_unlock(&ctx->fl->map_mutex);
 				pr_err("could not find map associated with dma handle fd %d\n",
 					ctx->fds[i]);
@@ -1900,10 +1939,12 @@ static int get_args(uint32_t kernel, struct smq_invoke_ctx *ctx)
 	mutex_unlock(&ctx->fl->map_mutex);
 	fdlist = (uint64_t *)&pages[bufs + handles];
 	crclist = (uint32_t *)&fdlist[M_FDLIST];
-
+	/* reset fds, crc and early wakeup hint memory */
+	/* remote process updates these values before responding */
 	memset(fdlist, 0, sizeof(uint64_t)*M_FDLIST +
 			sizeof(uint32_t)*M_CRCLIST + sizeof(earlyHint));
 
+	/* copy non ion buffers */
 	PERF(ctx->fl->profile, GET_COUNTER(perf_counter, PERF_COPY),
 	rlen = copylen - metalen;
 	for (oix = 0; rpra && oix < inbufs + outbufs; ++oix) {
@@ -1950,7 +1991,7 @@ static int get_args(uint32_t kernel, struct smq_invoke_ctx *ctx)
 		int i = ctx->overps[oix]->raix;
 		struct fastrpc_mmap *map = ctx->maps[i];
 
-		if (i+1 > inbufs)
+		if (i+1 > inbufs)	// Avoiding flush for outbufs
 			continue;
 		if (map && map->uncached)
 			continue;
@@ -2025,6 +2066,7 @@ static int get_args(uint32_t kernel, struct smq_invoke_ctx *ctx)
 		rpra[i].dma.offset = (uint32_t)(uintptr_t)lpra[i].buf.pv;
 	}
 
+	/* Copy rpra to local buffer */
 	if (ctx->lrpra && rpra && lrpralen > 0)
 		memcpy(ctx->lrpra, rpra, lrpralen);
  bail:
@@ -2255,16 +2297,16 @@ static void fastrpc_init(struct fastrpc_apps *me)
 		init_completion(&me->channel[i].work);
 		init_completion(&me->channel[i].workport);
 		me->channel[i].sesscount = 0;
-
+		/* All channels are secure by default except CDSP */
 		me->channel[i].secure = SECURE_CHANNEL;
 		me->channel[i].unsigned_support = false;
 		mutex_init(&me->channel[i].smd_mutex);
 		mutex_init(&me->channel[i].rpmsg_mutex);
 		spin_lock_init(&me->channel[i].ctxlock);
 	}
-
+	/* Set CDSP channel to non secure */
 	me->channel[CDSP_DOMAIN_ID].secure = NON_SECURE_CHANNEL;
-
+	/* Set CDSP channel unsigned_support to true*/
 	me->channel[CDSP_DOMAIN_ID].unsigned_support = true;
 }
 
@@ -2273,6 +2315,10 @@ static inline void fastrpc_pm_awake(struct fastrpc_file *fl, int channel_type)
 	struct fastrpc_apps *me = &gfa;
 	struct wakeup_source *wake_source = NULL;
 
+	/*
+	 * Vote with PM to abort any suspend in progress and
+	 * keep system awake for specified timeout
+	 */
 	if (channel_type == SECURE_CHANNEL)
 		wake_source = me->wake_source_secure;
 	else if (channel_type == NON_SECURE_CHANNEL)
@@ -2305,7 +2351,7 @@ static void fastrpc_wait_for_completion(struct smq_invoke_ctx *ctx,
 	uint32_t wakeTime = 0;
 
 	if (!ctx) {
-
+		/* This failure is not expected */
 		err = *pInterrupted = EFAULT;
 		pr_err("Error %d: adsprpc: %s: %s: ctx is NULL, cannot wait for response\n",
 					err, current->comm, __func__);
@@ -2315,9 +2361,10 @@ static void fastrpc_wait_for_completion(struct smq_invoke_ctx *ctx,
 
 	do {
 		switch (ctx->rspFlags) {
-
+		/* try polling on completion with timeout */
 		case USER_EARLY_SIGNAL:
-
+			/* try wait if completion time is less than timeout */
+			/* disable preempt to avoid context switch latency */
 			preempt_disable();
 			jj = 0;
 			wait_resp = false;
@@ -2337,9 +2384,12 @@ static void fastrpc_wait_for_completion(struct smq_invoke_ctx *ctx,
 			}
 			break;
 
+		/* busy poll on memory for actual job done */
 		case EARLY_RESPONSE:
 			err = poll_on_early_response(ctx);
 
+			/* Mark job done if poll on memory successful */
+			/* Wait for completion if poll on memory timoeut */
 			if (!err) {
 				ctx->isWorkDone = true;
 			} else if (!ctx->isWorkDone) {
@@ -2366,14 +2416,14 @@ static void fastrpc_wait_for_completion(struct smq_invoke_ctx *ctx,
 			pr_err("Error: adsprpc: %s: unsupported response flags 0x%x for handle 0x%x, sc 0x%x\n",
 			current->comm, ctx->rspFlags, ctx->handle, ctx->sc);
 			return;
-		}
+		} /* end of switch */
 	} while (!ctx->isWorkDone);
 }
 
 static void fastrpc_update_invoke_count(uint32_t handle, int64_t *perf_counter,
 					struct timespec64 *invoket)
 {
-
+	/* update invoke count for dynamic handles */
 	if (handle != FASTRPC_STATIC_HANDLE_LISTENER) {
 		int64_t *count = GET_COUNTER(perf_counter, PERF_INVOKE);
 
@@ -2559,7 +2609,9 @@ static int fastrpc_init_process(struct fastrpc_file *fl,
 
 	if (chan->unsigned_support &&
 		fl->dev_minor == MINOR_NUM_DEV) {
-
+		/* Make sure third party applications */
+		/* can spawn only unsigned PD when */
+		/* channel configured as secure. */
 		if (chan->secure && !unsigned_request) {
 			err = -ECONNREFUSED;
 			goto bail;
@@ -2884,7 +2936,7 @@ static int fastrpc_send_cpuinfo_to_dsp(struct fastrpc_file *fl)
 		goto bail;
 	}
 	cpuinfo = me->channel[cid].cpuinfo_todsp;
-
+	/* return success if already updated to remote processor */
 	if (me->channel[cid].cpuinfo_status)
 		return 0;
 
@@ -2915,6 +2967,7 @@ static int fastrpc_get_info_from_dsp(struct fastrpc_file *fl,
 	remote_arg_t ra[2];
 	struct fastrpc_apps *me = &gfa;
 
+	// Querying device about DSP support
 	switch (domain) {
 	case ADSP_DOMAIN_ID:
 	case SDSP_DOMAIN_ID:
@@ -2923,7 +2976,7 @@ static int fastrpc_get_info_from_dsp(struct fastrpc_file *fl,
 			dsp_support = 1;
 		break;
 	case MDSP_DOMAIN_ID:
-
+		//Modem not supported for fastRPC
 		break;
 	default:
 		dsp_support = 0;
@@ -2970,7 +3023,10 @@ static int fastrpc_get_info_from_kernel(
 	uint32_t domain = dsp_cap->domain;
 
 	if (!gcinfo[domain].dsp_cap_kernel.is_cached) {
-
+		/*
+		 * Information not on kernel, query device for information
+		 * and cache on kernel
+		 */
 		err = fastrpc_get_info_from_dsp(fl, dsp_cap->dsp_attributes,
 				FASTRPC_MAX_DSP_ATTRIBUTES - 1,
 				domain);
@@ -2992,7 +3048,10 @@ static int fastrpc_get_info_from_kernel(
 			break;
 		default:
 			err = -1;
-
+			/*
+			 * Reset is_cached flag to 0 so subsequent calls
+			 * can try to query dsp again
+			 */
 			gcinfo[domain].dsp_cap_kernel.is_cached = 0;
 			pr_warn("adsprpc: %s: %s: returned bad domain support value %d\n",
 					current->comm,
@@ -3002,7 +3061,7 @@ static int fastrpc_get_info_from_kernel(
 		}
 		gcinfo[domain].dsp_cap_kernel.is_cached = 1;
 	} else {
-
+		// Information on Kernel, pass it to user
 		memcpy(dsp_cap->dsp_attributes,
 			&gcinfo[domain].dsp_cap_kernel.dsp_attributes,
 			sizeof(dsp_cap->dsp_attributes));
@@ -3460,6 +3519,11 @@ bail:
 	return err;
 }
 
+/*
+ *	fastrpc_internal_munmap_fd can only be used for buffers
+ *	mapped with persist attributes. This can only be called
+ *	once for any persist buffer
+ */
 static int fastrpc_internal_munmap_fd(struct fastrpc_file *fl,
 				struct fastrpc_ioctl_munmap_fd *ud)
 {
@@ -3495,6 +3559,7 @@ bail:
 	mutex_unlock(&fl->internal_map_mutex);
 	return err;
 }
+
 
 static int fastrpc_internal_mmap(struct fastrpc_file *fl,
 				 struct fastrpc_ioctl_mmap *ud)
@@ -4189,6 +4254,10 @@ static int fastrpc_device_open(struct inode *inode, struct file *filp)
 	struct fastrpc_file *fl = NULL;
 	struct fastrpc_apps *me = &gfa;
 
+	/*
+	 * Indicates the device node opened
+	 * MINOR_NUM_DEV or MINOR_NUM_SECURE_DEV
+	 */
 	int dev_minor = MINOR(inode->i_rdev);
 
 	VERIFY(err, ((dev_minor == MINOR_NUM_DEV) ||
@@ -4292,9 +4361,14 @@ static int fastrpc_get_info(struct fastrpc_file *fl, uint32_t *info)
 		VERIFY(err, cid < NUM_CHANNELS);
 		if (err)
 			goto bail;
-
+		/* Check to see if the device node is non-secure */
 		if (fl->dev_minor == MINOR_NUM_DEV) {
-
+			/*
+			 * If an app is trying to offload to a secure remote
+			 * channel by opening the non-secure device node, allow
+			 * the access if the subsystem supports unsigned
+			 * offload. Untrusted apps will be restricted.
+			 */
 			if (chan->secure == SECURE_CHANNEL &&
 				!chan->unsigned_support) {
 				err = -EACCES;
@@ -4358,6 +4432,7 @@ static int fastrpc_internal_control(struct fastrpc_file *fl,
 			pm_qos_update_request(&fl->pm_qos_req, latency);
 		mutex_unlock(&fl->pm_qos_mutex);
 
+		/* Ensure CPU feature map updated to DSP for early WakeUp */
 		fastrpc_send_cpuinfo_to_dsp(fl);
 		break;
 	case FASTRPC_CONTROL_KALLOC:
@@ -4374,7 +4449,7 @@ static int fastrpc_internal_control(struct fastrpc_file *fl,
 		break;
 	case FASTRPC_CONTROL_PM:
 		if (!fl->wake_enable) {
-
+			/* Kernel PM voting not requested by this application */
 			err = -EACCES;
 			goto bail;
 		}
@@ -4594,15 +4669,15 @@ static long fastrpc_device_ioctl(struct file *file, unsigned int ioctl_num,
 	switch (ioctl_num) {
 	case FASTRPC_IOCTL_INVOKE:
 		size = sizeof(struct fastrpc_ioctl_invoke);
-
+		/* fall through */
 	case FASTRPC_IOCTL_INVOKE_FD:
 		if (!size)
 			size = sizeof(struct fastrpc_ioctl_invoke_fd);
-
+		/* fall through */
 	case FASTRPC_IOCTL_INVOKE_ATTRS:
 		if (!size)
 			size = sizeof(struct fastrpc_ioctl_invoke_attrs);
-
+		/* fall through */
 	case FASTRPC_IOCTL_INVOKE_CRC:
 		if (!size)
 			size = sizeof(struct fastrpc_ioctl_invoke_crc);
@@ -4695,7 +4770,7 @@ static long fastrpc_device_ioctl(struct file *file, unsigned int ioctl_num,
 		p.init.attrs = 0;
 		p.init.siglen = 0;
 		size = sizeof(struct fastrpc_ioctl_init);
-
+		/* fall through */
 	case FASTRPC_IOCTL_INIT_ATTRS:
 		if (!size)
 			size = sizeof(struct fastrpc_ioctl_init_attrs);
@@ -4959,14 +5034,7 @@ static int fastrpc_cb_probe(struct device *dev)
 						"dma-coherent");
 	sess->smmu.secure = of_property_read_bool(dev->of_node,
 						"qcom,secure-context-bank");
-	if (cid == SDSP_DOMAIN_ID) {
-		sess->smmu.cb = iommuspec.args[0] & 0x3;
-		if (!dev->dma_mask)
-			dev->dma_mask = &dev->coherent_dma_mask;
-		dma_set_mask_and_coherent(dev, DMA_BIT_MASK(34));
-	} else {
-		sess->smmu.cb = iommuspec.args[0] & 0xf;
-	}
+	sess->smmu.cb = iommuspec.args[0] & 0xf;
 	sess->smmu.dev = dev;
 	sess->smmu.dev_name = dev_name(dev);
 	sess->smmu.enabled = 1;
@@ -5015,6 +5083,7 @@ bail:
 	return err;
 }
 
+
 static int fastrpc_cb_legacy_probe(struct device *dev)
 {
 	struct fastrpc_channel_ctx *chan;
@@ -5024,6 +5093,7 @@ static int fastrpc_cb_legacy_probe(struct device *dev)
 	unsigned int *sids = NULL, sids_size = 0;
 	int err = 0, ret = 0, i;
 	uint32_t dma_addr_pool[2] = {0, 0};
+
 
 	VERIFY(err, NULL != (name = of_get_property(dev->of_node,
 					 "label", NULL)));
@@ -5170,13 +5240,20 @@ static void configure_secure_channels(uint32_t secure_domains)
 {
 	struct fastrpc_apps *me = &gfa;
 	int ii = 0;
-
+	/*
+	 * secure_domains contains the bitmask of the secure channels
+	 *  Bit 0 - ADSP
+	 *  Bit 1 - MDSP
+	 *  Bit 2 - SLPI
+	 *  Bit 3 - CDSP
+	 */
 	for (ii = ADSP_DOMAIN_ID; ii <= CDSP_DOMAIN_ID; ++ii) {
 		int secure = (secure_domains >> ii) & 0x01;
 
 		me->channel[ii].secure = secure;
 	}
 }
+
 
 static int fastrpc_probe(struct platform_device *pdev)
 {
@@ -5423,6 +5500,10 @@ static int __init fastrpc_device_init(void)
 		goto class_create_bail;
 	me->compat = (fops.compat_ioctl == NULL) ? 0 : 1;
 
+	/*
+	 * Create devices and register with sysfs
+	 * Create first device with minor number 0
+	 */
 	dev = device_create(me->class, NULL,
 				MKDEV(MAJOR(me->dev_no), MINOR_NUM_DEV),
 				NULL, DEVICE_NAME);
@@ -5430,6 +5511,7 @@ static int __init fastrpc_device_init(void)
 	if (err)
 		goto device_create_bail;
 
+	/* Create secure device with minor number for secure device */
 	secure_dev = device_create(me->class, NULL,
 				MKDEV(MAJOR(me->dev_no), MINOR_NUM_SECURE_DEV),
 				NULL, DEVICE_NAME_SECURE);
@@ -5515,6 +5597,7 @@ static void __exit fastrpc_device_exit(void)
 						&me->channel[i].nb);
 	}
 
+	/* Destroy the secure and non secure devices */
 	device_destroy(me->class, MKDEV(MAJOR(me->dev_no), MINOR_NUM_DEV));
 	device_destroy(me->class, MKDEV(MAJOR(me->dev_no),
 					 MINOR_NUM_SECURE_DEV));

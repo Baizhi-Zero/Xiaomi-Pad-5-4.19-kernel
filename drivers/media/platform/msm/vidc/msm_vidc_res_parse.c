@@ -1,3 +1,16 @@
+/* Copyright (c) 2012-2019, The Linux Foundation. All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ */
+
 #include <asm/dma-iommu.h>
 #include <linux/iommu.h>
 #include <linux/of.h>
@@ -136,7 +149,10 @@ static int msm_vidc_load_reg_table(struct msm_vidc_platform_resources *res)
 	int rc = 0;
 
 	if (!of_find_property(pdev->dev.of_node, "qcom,reg-presets", NULL)) {
-
+		/*
+		 * qcom,reg-presets is an optional property.  It likely won't be
+		 * present if we don't have any register settings to program
+		 */
 		dprintk(VIDC_DBG, "qcom,reg-presets not found\n");
 		return 0;
 	}
@@ -182,7 +198,10 @@ static int msm_vidc_load_qdss_table(struct msm_vidc_platform_resources *res)
 	int rc = 0;
 
 	if (!of_find_property(pdev->dev.of_node, "qcom,qdss-presets", NULL)) {
-
+		/*
+		 * qcom,qdss-presets is an optional property. It likely won't be
+		 * present if we don't have any register settings to program
+		 */
 		dprintk(VIDC_DBG, "qcom,qdss-presets not found\n");
 		return rc;
 	}
@@ -269,6 +288,23 @@ err_load_subcache_table_fail:
 	return rc;
 }
 
+/**
+ * msm_vidc_load_u32_table() - load dtsi table entries
+ * @pdev: A pointer to the platform device.
+ * @of_node:      A pointer to the device node.
+ * @table_name:   A pointer to the dtsi table entry name.
+ * @struct_size:  The size of the structure which is nothing but
+ *                a single entry in the dtsi table.
+ * @table:        A pointer to the table pointer which needs to be
+ *                filled by the dtsi table entries.
+ * @num_elements: Number of elements pointer which needs to be filled
+ *                with the number of elements in the table.
+ *
+ * This is a generic implementation to load single or multiple array
+ * table from dtsi. The array elements should be of size equal to u32.
+ *
+ * Return:        Return '0' for success else appropriate error value.
+ */
 int msm_vidc_load_u32_table(struct platform_device *pdev,
 		struct device_node *of_node, char *table_name, int struct_size,
 		u32 **table, u32 *num_elements)
@@ -308,9 +344,10 @@ int msm_vidc_load_u32_table(struct platform_device *pdev,
 }
 EXPORT_SYMBOL(msm_vidc_load_u32_table);
 
+/* A comparator to compare loads (needed later on) */
 static int cmp(const void *a, const void *b)
 {
-
+	/* want to sort in reverse so flip the comparison */
 	return ((struct allowed_clock_rates_table *)b)->clock_rate -
 		((struct allowed_clock_rates_table *)a)->clock_rate;
 }
@@ -379,7 +416,7 @@ static int msm_vidc_populate_bus(struct device *dev,
 		dprintk(VIDC_ERR, "'label' not found in node\n");
 		goto err_bus;
 	}
-
+	/* need a non-const version of name, hence copying it over */
 	bus->name = devm_kstrdup(dev, temp_name, GFP_KERNEL);
 	if (!bus->name) {
 		rc = -ENOMEM;
@@ -401,21 +438,12 @@ static int msm_vidc_populate_bus(struct device *dev,
 
 	rc = of_property_read_string(dev->of_node, "qcom,mode",
 			&bus->mode);
-	if (rc) {
-		rc = of_property_read_string(dev->of_node, "qcom,bus-governor",
-				&bus->mode);
-		if (rc) {
-			rc = 0;
-			bus->mode = PERF_GOV;
-		}
-	}
-	if (bus->mode) {
-		if (!strcmp(bus->mode, PERF_GOV))
-			bus->is_prfm_gov_used = true;
 
-		if (strstr(bus->mode, "ar50"))
-			bus->is_ar50_gov_used = true;
-	}
+	if (!strcmp(bus->mode, PERF_GOV))
+		bus->is_prfm_gov_used = true;
+
+	if (strstr(bus->mode, "ar50"))
+		bus->is_ar50_gov_used = true;
 
 	rc = of_property_read_u32_array(dev->of_node, "qcom,bus-range-kbps",
 			range, ARRAY_SIZE(range));
@@ -427,8 +455,8 @@ static int msm_vidc_populate_bus(struct device *dev,
 		range[1] = INT_MAX;
 	}
 
-	bus->range[0] = range[0];
-	bus->range[1] = range[1];
+	bus->range[0] = range[0]; /* min */
+	bus->range[1] = range[1]; /* max */
 
 	buses->count++;
 	bus->dev = dev;
@@ -447,7 +475,11 @@ static int msm_vidc_load_buffer_usage_table(
 
 	if (!of_find_property(pdev->dev.of_node,
 				"qcom,buffer-type-tz-usage-table", NULL)) {
-
+		/*
+		 * qcom,buffer-type-tz-usage-table is an optional property.  It
+		 * likely won't be present if the core doesn't support content
+		 * protection
+		 */
 		dprintk(VIDC_DBG, "buffer-type-tz-usage-table not found\n");
 		return 0;
 	}
@@ -507,6 +539,7 @@ static int msm_vidc_load_regulator_table(
 		char *supply;
 		bool matched = false;
 
+		/* check if current property is possibly a regulator */
 		supply = strnstr(domains_property->name, search_string,
 				strlen(domains_property->name) + 1);
 		matched = supply && (*(supply + strlen(search_string)) == '\0');
@@ -534,12 +567,14 @@ static int msm_vidc_load_regulator_table(
 		struct device_node *regulator_node = NULL;
 		struct regulator_info *rinfo = NULL;
 
+		/* check if current property is possibly a regulator */
 		supply = strnstr(domains_property->name, search_string,
 				strlen(domains_property->name) + 1);
 		matched = supply && (supply[strlen(search_string)] == '\0');
 		if (!matched)
 			continue;
 
+		/* make sure prop isn't being misused */
 		regulator_node = of_parse_phandle(domains_parent_node,
 				domains_property->name, 0);
 		if (IS_ERR(regulator_node)) {
@@ -549,6 +584,7 @@ static int msm_vidc_load_regulator_table(
 		}
 		regulators->count++;
 
+		/* populate regulator info */
 		rinfo = &regulators->regulator_tbl[regulators->count - 1];
 		rinfo->name = devm_kzalloc(&pdev->dev,
 			(supply - domains_property->name) + 1, GFP_KERNEL);
@@ -645,6 +681,7 @@ static int msm_vidc_load_clock_table(
 		dprintk(VIDC_DBG, "Found clock %s: scale-able = %s\n", vc->name,
 			vc->count ? "yes" : "no");
 	}
+
 
 	return 0;
 
@@ -866,6 +903,7 @@ int read_platform_resources_from_dt(
 	if (rc)
 		return rc;
 
+
 	INIT_LIST_HEAD(&res->context_banks);
 
 	res->firmware_base = (phys_addr_t)firmware_base;
@@ -985,6 +1023,11 @@ static int msm_vidc_setup_context_bank(struct msm_vidc_platform_resources *res,
 
 	cb->domain = iommu_get_domain_for_dev(cb->dev);
 
+	/*
+	 * configure device segment size and segment boundary to ensure
+	 * iommu mapping returns one mapping (which is required for partial
+	 * cache operations)
+	 */
 	if (!dev->dma_parms)
 		dev->dma_parms =
 			devm_kzalloc(dev, sizeof(*dev->dma_parms), GFP_KERNEL);
@@ -1030,7 +1073,12 @@ int msm_vidc_smmu_fault_handler(struct iommu_domain *domain,
 	}
 	core->smmu_fault_handled = true;
 	mutex_unlock(&core->lock);
-
+	/*
+	 * Return -EINVAL to elicit the default behaviour of smmu driver.
+	 * If we return -EINVAL, then smmu driver assumes page fault handler
+	 * is not installed and prints a list of useful debug information like
+	 * FAR, SID etc. This information is not printed if we return 0.
+	 */
 	return -EINVAL;
 }
 
@@ -1077,6 +1125,7 @@ static int msm_vidc_populate_context_bank(struct device *dev,
 	dprintk(VIDC_DBG, "context bank %s : secure = %d\n",
 			cb->name, cb->is_secure);
 
+	/* setup buffer type for each sub device*/
 	rc = of_property_read_u32(np, "buffer-types", &cb->buffer_type);
 	if (rc) {
 		dprintk(VIDC_ERR, "failed to load buffer_type info %d\n", rc);
@@ -1128,6 +1177,7 @@ static int msm_vidc_populate_legacy_context_bank(
 		return 0;
 	}
 
+	/* set up each context bank for legacy DT bindings*/
 	for_each_child_of_node(domains_parent_node,
 		domains_child_node) {
 		cb = devm_kzalloc(&pdev->dev, sizeof(*cb), GFP_KERNEL);

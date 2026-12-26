@@ -1,3 +1,16 @@
+/*
+ * Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ */
+
 #define pr_fmt(fmt) "clk: %s: " fmt, __func__
 
 #include <linux/kernel.h>
@@ -204,6 +217,7 @@ static struct clk_dummy measure_only_ipa_2x_clk = {
 	},
 };
 
+/* Only used to cast a vote on the MMCX rail until late_initcall_sync */
 static struct clk_dummy mmcx_clk = {
 	.rrate = 1000,
 	.hw.init = &(struct clk_init_data){
@@ -1080,6 +1094,7 @@ static struct clk_rcg2 gcc_qupv3_wrap2_s4_clk_src = {
 	.freq_tbl = ftbl_gcc_qupv3_wrap0_s0_clk_src,
 	.clkr.hw.init = &gcc_qupv3_wrap2_s4_clk_src_init,
 };
+
 
 static struct clk_init_data gcc_qupv3_wrap2_s5_clk_src_init = {
 	.name = "gcc_qupv3_wrap2_s5_clk_src",
@@ -4190,6 +4205,7 @@ static const struct qcom_reset_map gcc_sm8150_resets[] = {
 	[GCC_VIDEO_AXI1_CLK_BCR] = { 0xb028, 2 },
 };
 
+
 static struct clk_rcg_dfs_data gcc_dfs_clocks[] = {
 	DEFINE_RCG_DFS(gcc_qupv3_wrap0_s0_clk_src),
 	DEFINE_RCG_DFS(gcc_qupv3_wrap0_s1_clk_src),
@@ -4267,15 +4283,11 @@ static int gcc_sm8150_probe(struct platform_device *pdev)
 	struct regmap *regmap;
 	int i, ret = 0;
 
-	if (!__clk_lookup("xo_board"))
-		clk_hw_register_fixed_rate(NULL, "xo_board", NULL, 0, 38400000);
-	if (!__clk_lookup("sleep_clk"))
-		clk_hw_register_fixed_rate(NULL, "sleep_clk", NULL, 0, 32764);
-
 	regmap = qcom_cc_map(pdev, &gcc_sm8150_desc);
 	if (IS_ERR(regmap))
 		return PTR_ERR(regmap);
 
+	/* Disable the GPLL0 active input to NPU and GPU via MISC registers */
 	regmap_update_bits(regmap, GCC_NPU_MISC, 0x3, 0x3);
 	regmap_update_bits(regmap, GCC_GPU_MISC, 0x3, 0x3);
 
@@ -4286,6 +4298,7 @@ static int gcc_sm8150_probe(struct platform_device *pdev)
 		return PTR_ERR(vdd_mm.regulator[0]);
 	}
 
+	/* register hardware clocks */
 	for (i = 0; i < ARRAY_SIZE(gcc_sm8150_hws); i++) {
 		clk = devm_clk_register(&pdev->dev, gcc_sm8150_hws[i]);
 		if (IS_ERR(clk))
@@ -4312,6 +4325,7 @@ static int gcc_sm8150_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	/* DFS clock registration */
 	ret = qcom_cc_register_rcg_dfs(regmap, gcc_dfs_clocks,
 			ARRAY_SIZE(gcc_dfs_clocks));
 	if (ret) {

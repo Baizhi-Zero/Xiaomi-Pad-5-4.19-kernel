@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ */
+
 #include <linux/clk-provider.h>
 #include <linux/err.h>
 #include <linux/kernel.h>
@@ -13,6 +18,20 @@
 #define CLK_RPMH_ARC_EN_OFFSET		0
 #define CLK_RPMH_VRM_EN_OFFSET		4
 
+/**
+ * struct clk_rpmh - individual rpmh clock data structure
+ * @hw:			handle between common and hardware-specific interfaces
+ * @res_name:		resource name for the rpmh clock
+ * @div:		clock divider to compute the clock rate
+ * @res_addr:		base address of the rpmh resource within the RPMh
+ * @res_on_val:		rpmh clock enable value
+ * @state:		rpmh clock requested state
+ * @aggr_state:		rpmh clock aggregated state
+ * @last_sent_aggr_state: rpmh clock last aggr state sent to RPMh
+ * @valid_state_mask:	mask to determine the state of the rpmh clock
+ * @dev:		device to which it is attached
+ * @peer:		pointer to the clock rpmh sibling
+ */
 struct clk_rpmh {
 	struct clk_hw hw;
 	const char *res_name;
@@ -87,6 +106,8 @@ static DEFINE_MUTEX(rpmh_clk_lock);
 	__DEFINE_CLK_RPMH(_platform, _name, _name_active, _res_name,	\
 			  CLK_RPMH_VRM_EN_OFFSET, 1, _div, true)
 
+
+
 static inline struct clk_rpmh *to_clk_rpmh(struct clk_hw *_hw)
 {
 	return container_of(_hw, struct clk_rpmh, hw);
@@ -131,11 +152,15 @@ static int clk_rpmh_send_aggregate_command(struct clk_rpmh *c)
 	return 0;
 }
 
+/*
+ * Update state and aggregate state values based on enable value.
+ */
 static int clk_rpmh_aggregate_state_send_command(struct clk_rpmh *c,
 						bool enable)
 {
 	int ret;
 
+	/* Nothing required to be done if already off or on */
 	if (enable == c->state)
 		return 0;
 
@@ -183,9 +208,9 @@ static unsigned long clk_rpmh_recalc_rate(struct clk_hw *hw,
 {
 	struct clk_rpmh *r = to_clk_rpmh(hw);
 
-	if (!prate)
-		prate = 38400000;
-
+	/*
+	 * RPMh clocks have a fixed rate. Return static rate.
+	 */
 	return prate / r->div;
 }
 
@@ -195,6 +220,7 @@ static const struct clk_ops clk_rpmh_ops = {
 	.recalc_rate	= clk_rpmh_recalc_rate,
 };
 
+/* Resource name must match resource id present in cmd-db. */
 DEFINE_CLK_RPMH_ARC(sdm845, bi_tcxo, bi_tcxo_ao, "xo.lvl", 0x3, 2);
 DEFINE_CLK_RPMH_VRM(sdm845, ln_bb_clk2, ln_bb_clk2_ao, "lnbclka2", 2);
 DEFINE_CLK_RPMH_VRM(sdm845, ln_bb_clk3, ln_bb_clk3_ao, "lnbclka3", 2);
@@ -387,11 +413,6 @@ static int clk_rpmh_probe(struct platform_device *pdev)
 	const struct clk_rpmh_desc *desc;
 	int ret, i;
 
-	if (!__clk_lookup("xo_board"))
-		clk_hw_register_fixed_rate(NULL, "xo_board", NULL, 0, 38400000);
-	if (!__clk_lookup("sleep_clk"))
-		clk_hw_register_fixed_rate(NULL, "sleep_clk", NULL, 0, 32764);
-
 	desc = of_device_get_match_data(&pdev->dev);
 	if (!desc)
 		return -ENODEV;
@@ -424,6 +445,7 @@ static int clk_rpmh_probe(struct platform_device *pdev)
 		}
 	}
 
+	/* typecast to silence compiler warning */
 	ret = devm_of_clk_add_hw_provider(&pdev->dev, of_clk_rpmh_hw_get,
 					  (void *)desc);
 	if (ret) {
@@ -439,7 +461,6 @@ static int clk_rpmh_probe(struct platform_device *pdev)
 static const struct of_device_id clk_rpmh_match_table[] = {
 	{ .compatible = "qcom,sdm845-rpmh-clk", .data = &clk_rpmh_sdm845},
 	{ .compatible = "qcom,sm8150-rpmh-clk", .data = &clk_rpmh_sm8150},
-	{ .compatible = "qcom,rpmh-clk-sm8150", .data = &clk_rpmh_sm8150},
 	{ .compatible = "qcom,kona-rpmh-clk", .data = &clk_rpmh_kona},
 	{ .compatible = "qcom,lito-rpmh-clk", .data = &clk_rpmh_lito},
 	{ .compatible = "qcom,lagoon-rpmh-clk", .data = &clk_rpmh_lagoon},

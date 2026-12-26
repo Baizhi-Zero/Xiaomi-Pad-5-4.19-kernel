@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ */
+
 #include <linux/err.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
@@ -27,7 +32,6 @@
 #define IRQ_i_CFG		0x110
 
 #define PDC_NO_PARENT_IRQ	~0UL
-#define PDC_PASSTHROUGH_FLAG	BIT(16)
 
 struct pdc_pin_region {
 	u32 pin_base;
@@ -138,7 +142,7 @@ static int spi_configure_type(irq_hw_number_t hwirq, unsigned int type)
 
 	raw_spin_lock_irqsave(&pdc_lock, flags);
 	val = readl_relaxed(cfg_reg);
-	rmb();
+	rmb(); /* Ensure the read is complete before modifying */
 	val &= ~mask;
 	if (type & IRQ_TYPE_LEVEL_MASK)
 		val |= mask;
@@ -151,6 +155,21 @@ static int spi_configure_type(irq_hw_number_t hwirq, unsigned int type)
 	return 0;
 }
 
+/*
+ * GIC does not handle falling edge or active low. To allow falling edge and
+ * active low interrupts to be handled at GIC, PDC has an inverter that inverts
+ * falling edge into a rising edge and active low into an active high.
+ * For the inverter to work, the polarity bit in the IRQ_CONFIG register has to
+ * set as per the table below.
+ * Level sensitive active low    LOW
+ * Rising edge sensitive         NOT USED
+ * Falling edge sensitive        LOW
+ * Dual Edge sensitive           NOT USED
+ * Level sensitive active High   HIGH
+ * Falling Edge sensitive        NOT USED
+ * Rising edge sensitive         HIGH
+ * Dual Edge sensitive           HIGH
+ */
 enum pdc_irq_config_bits {
 	PDC_LEVEL_LOW		= 0b000,
 	PDC_EDGE_FALLING	= 0b010,
@@ -159,6 +178,17 @@ enum pdc_irq_config_bits {
 	PDC_EDGE_DUAL		= 0b111,
 };
 
+/**
+ * qcom_pdc_gic_set_type: Configure PDC for the interrupt
+ *
+ * @d: the interrupt data
+ * @type: the interrupt type
+ *
+ * If @type is edge triggered, forward that as Rising edge as PDC
+ * takes care of converting falling edge to rising edge signal
+ * If @type is level, then forward that as level high as PDC
+ * takes care of converting falling edge to rising edge signal
+ */
 static int qcom_pdc_gic_set_type(struct irq_data *d, unsigned int type)
 {
 	int pin_out = d->hwirq;
@@ -197,6 +227,7 @@ static int qcom_pdc_gic_set_type(struct irq_data *d, unsigned int type)
 	ipc_log_string(pdc_ipc_log, "Set type: PIN=%d pdc_type=%d gic_type=%d",
 		       pin_out, pdc_type, type);
 
+	/* Additionally, configure (only) the GPIO in the f/w */
 	if (d->domain->host_data) {
 		ret = spi_configure_type(parent_hwirq, type);
 		if (ret)
@@ -224,37 +255,6 @@ static struct irq_chip qcom_pdc_gic_chip = {
 	.irq_set_affinity	= irq_chip_set_affinity_parent,
 };
 
-static struct irq_chip qcom_pdc_passthrough_chip = {
-	.name			= "PDC-PASS",
-	.irq_eoi		= irq_chip_eoi_parent,
-	.irq_mask		= irq_chip_mask_parent,
-	.irq_unmask		= irq_chip_unmask_parent,
-	.irq_disable		= irq_chip_disable_parent,
-	.irq_enable		= irq_chip_enable_parent,
-	.irq_get_irqchip_state	= irq_chip_get_parent_state,
-	.irq_set_irqchip_state	= irq_chip_set_parent_state,
-	.irq_retrigger		= irq_chip_retrigger_hierarchy,
-	.irq_set_type		= irq_chip_set_type_parent,
-	.flags			= IRQCHIP_MASK_ON_SUSPEND |
-				  IRQCHIP_SKIP_SET_WAKE,
-	.irq_set_vcpu_affinity	= irq_chip_set_vcpu_affinity_parent,
-	.irq_set_affinity	= irq_chip_set_affinity_parent,
-};
-
-static int get_pdc_pin_from_spi(u32 spi)
-{
-	int i;
-	struct pdc_pin_region *region;
-
-	for (i = 0; i < pdc_region_cnt; i++) {
-		region = &pdc_region[i];
-		if (spi >= region->parent_base &&
-		    spi < region->parent_base + region->cnt)
-			return region->pin_base + (spi - region->parent_base);
-	}
-	return -1;
-}
-
 static irq_hw_number_t get_parent_hwirq(int pin)
 {
 	int i;
@@ -274,25 +274,12 @@ static int qcom_pdc_translate(struct irq_domain *d, struct irq_fwspec *fwspec,
 			      unsigned long *hwirq, unsigned int *type)
 {
 	if (is_of_node(fwspec->fwnode)) {
-		if (fwspec->param_count == 2) {
-			*hwirq = fwspec->param[0];
-			*type = fwspec->param[1] & IRQ_TYPE_SENSE_MASK;
-			return 0;
-		}
-		if (fwspec->param_count == 3) {
-			int pin = -1;
+		if (fwspec->param_count != 2)
+			return -EINVAL;
 
-			if (fwspec->param[0] == 0)
-				pin = get_pdc_pin_from_spi(fwspec->param[1]);
-			if (pin >= 0)
-				*hwirq = pin;
-			else
-				*hwirq = PDC_PASSTHROUGH_FLAG |
-					 ((fwspec->param[0] == 0 ? 32 : 16) + fwspec->param[1]);
-			*type = fwspec->param[2] & IRQ_TYPE_SENSE_MASK;
-			return 0;
-		}
-		return -EINVAL;
+		*hwirq = fwspec->param[0];
+		*type = fwspec->param[1] & IRQ_TYPE_SENSE_MASK;
+		return 0;
 	}
 
 	return -EINVAL;
@@ -310,17 +297,6 @@ static int qcom_pdc_alloc(struct irq_domain *domain, unsigned int virq,
 	ret = qcom_pdc_translate(domain, fwspec, &hwirq, &type);
 	if (ret)
 		return ret;
-
-	if (hwirq & PDC_PASSTHROUGH_FLAG) {
-		ret = irq_domain_set_hwirq_and_chip(domain, virq, hwirq,
-						    &qcom_pdc_passthrough_chip, NULL);
-		if (ret)
-			return ret;
-		parent_fwspec = *fwspec;
-		parent_fwspec.fwnode = domain->parent->fwnode;
-		return irq_domain_alloc_irqs_parent(domain, virq, nr_irqs,
-						    &parent_fwspec);
-	}
 
 	ret  = irq_domain_set_hwirq_and_chip(domain, virq, hwirq,
 					     &qcom_pdc_gic_chip, NULL);
@@ -419,20 +395,6 @@ static int pdc_setup_pin_mapping(struct device_node *np)
 	int ret, n;
 
 	n = of_property_count_elems_of_size(np, "qcom,pdc-ranges", sizeof(u32));
-	if (n <= 0 && of_device_is_compatible(np, "qcom,pdc-sm8150")) {
-		static const struct pdc_pin_region legacy_sm8150_ranges[] = {
-			{ 0, 480, 94 },
-			{ 94, 609, 31 },
-			{ 125, 63, 1 },
-		};
-		pdc_region_cnt = ARRAY_SIZE(legacy_sm8150_ranges);
-		pdc_region = kmemdup(legacy_sm8150_ranges, sizeof(legacy_sm8150_ranges), GFP_KERNEL);
-		if (!pdc_region) {
-			pdc_region_cnt = 0;
-			return -ENOMEM;
-		}
-		return 0;
-	}
 	if (n <= 0 || n % 3)
 		return -EINVAL;
 
@@ -536,7 +498,6 @@ fail:
 
 IRQCHIP_DECLARE(pdc_sdm845, "qcom,sdm845-pdc", qcom_pdc_init);
 IRQCHIP_DECLARE(pdc_sm8150, "qcom,sm8150-pdc", qcom_pdc_init);
-IRQCHIP_DECLARE(pdc_sm8150_legacy, "qcom,pdc-sm8150", qcom_pdc_init);
 IRQCHIP_DECLARE(pdc_kona,   "qcom,kona-pdc",   qcom_pdc_init);
 IRQCHIP_DECLARE(pdc_lito,   "qcom,lito-pdc",   qcom_pdc_init);
 IRQCHIP_DECLARE(pdc_lagoon,   "qcom,lagoon-pdc",   qcom_pdc_init);

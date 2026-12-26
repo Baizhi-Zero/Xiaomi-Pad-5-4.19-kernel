@@ -1,3 +1,22 @@
+/*
+ * SWIOTLB-based DMA API implementation
+ *
+ * Copyright (C) 2012 ARM Ltd.
+ * Author: Catalin Marinas <catalin.marinas@arm.com>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
 #include <linux/gfp.h>
 #include <linux/acpi.h>
 #include <linux/bootmem.h>
@@ -127,10 +146,11 @@ static void __dma_remap(struct page *page, size_t size, pgprot_t prot,
 		func = __dma_update_pte;
 
 	apply_to_page_range(&init_mm, start, size, func, &prot);
-
+	/* ensure prot is applied before returning */
 	mb();
 	flush_tlb_kernel_range(start, end);
 }
+
 
 static void *__dma_alloc(struct device *dev, size_t size,
 			 dma_addr_t *dma_handle, gfp_t flags,
@@ -158,6 +178,7 @@ static void *__dma_alloc(struct device *dev, size_t size,
 	if (!ptr)
 		goto no_mem;
 
+	/* no need for non-cacheable mapping if coherent */
 	if (coherent)
 		return ptr;
 
@@ -170,6 +191,7 @@ static void *__dma_alloc(struct device *dev, size_t size,
 		if ((attrs & DMA_ATTR_STRONGLY_ORDERED))
 			__dma_remap(virt_to_page(ptr), size, __pgprot(0), true);
 
+		/* create a coherent mapping */
 		page = virt_to_page(ptr);
 		coherent_ptr = dma_common_contiguous_remap(
 					page, size, VM_USERMAP, prot,
@@ -226,6 +248,7 @@ static dma_addr_t __swiotlb_map_page(struct device *dev, struct page *page,
 
 	return dev_addr;
 }
+
 
 static void __swiotlb_unmap_page(struct device *dev, dma_addr_t dev_addr,
 				 size_t size, enum dma_data_direction dir,
@@ -391,6 +414,10 @@ static void *arm64_dma_remap(struct device *dev, void *cpu_addr,
 
 	size = PAGE_ALIGN(size + offset);
 
+	/*
+	 * DMA allocation can be mapped to user space, so lets
+	 * set VM_USERMAP flags too.
+	 */
 	area = get_vm_area(size, VM_USERMAP);
 	if (!area)
 		return NULL;
@@ -511,6 +538,10 @@ out:
 	return -ENOMEM;
 }
 
+/********************************************
+ * The following APIs are for dummy DMA ops *
+ ********************************************/
+
 static void *__dummy_alloc(struct device *dev, size_t size,
 			   dma_addr_t *dma_handle, gfp_t flags,
 			   unsigned long attrs)
@@ -620,6 +651,7 @@ arch_initcall(arm64_dma_init);
 #include <linux/platform_device.h>
 #include <linux/amba/bus.h>
 
+/* Thankfully, all cache ops are by VA so we can ignore phys here */
 static void flush_page(struct device *dev, const void *virt, phys_addr_t phys)
 {
 	__dma_flush_area(virt, PAGE_SIZE);
@@ -639,12 +671,20 @@ static void *__iommu_alloc_attrs(struct device *dev, size_t size,
 
 	size = PAGE_ALIGN(size);
 
+	/*
+	 * Some drivers rely on this, and we probably don't want the
+	 * possibility of stale kernel data being read by devices anyway.
+	 */
 	if (!(attrs & DMA_ATTR_SKIP_ZEROING))
 		gfp |= __GFP_ZERO;
 
 	if (!gfpflags_allow_blocking(gfp)) {
 		struct page *page;
-
+		/*
+		 * In atomic context we can't remap anything, so we'll only
+		 * get the virtually contiguous buffer we need by way of a
+		 * physically contiguous allocation.
+		 */
 		if (coherent) {
 			page = alloc_pages(gfp, get_order(size));
 			addr = page ? page_address(page) : NULL;
@@ -712,7 +752,17 @@ static void __iommu_free_attrs(struct device *dev, size_t size, void *cpu_addr,
 	size_t iosize = size;
 
 	size = PAGE_ALIGN(size);
-
+	/*
+	 * @cpu_addr will be one of 4 things depending on how it was allocated:
+	 * - A remapped array of pages for contiguous allocations.
+	 * - A remapped array of pages from iommu_dma_alloc(), for all
+	 *   non-atomic allocations.
+	 * - A non-cacheable alias from the atomic pool, for atomic
+	 *   allocations by non-coherent devices.
+	 * - A normal lowmem address, for atomic allocations by
+	 *   coherent devices.
+	 * Hence how dodgy the below logic looks...
+	 */
 	if (__in_atomic_pool(cpu_addr, size)) {
 		iommu_dma_unmap_page(dev, handle, iosize, 0, 0);
 		__free_from_pool(cpu_addr, size);
@@ -755,7 +805,10 @@ static int __iommu_mmap_attrs(struct device *dev, struct vm_area_struct *vma,
 	else if (!is_vmalloc_addr(cpu_addr))
 		pfn = page_to_pfn(virt_to_page(cpu_addr));
 	else if (is_vmalloc_addr(cpu_addr))
-
+		/*
+		 * DMA_ATTR_FORCE_CONTIGUOUS and atomic pool allocations are
+		 * always remapped, hence in the vmalloc space.
+		 */
 		pfn = vmalloc_to_pfn(cpu_addr);
 
 	if (pfn)
@@ -778,7 +831,10 @@ static int __iommu_get_sgtable(struct device *dev, struct sg_table *sgt,
 	else if (!is_vmalloc_addr(cpu_addr))
 		page = virt_to_page(cpu_addr);
 	else if (is_vmalloc_addr(cpu_addr))
-
+		/*
+		 * DMA_ATTR_FORCE_CONTIGUOUS and atomic pool allocations
+		 * are always remapped, hence in the vmalloc space.
+		 */
 		page = vmalloc_to_page(cpu_addr);
 
 	if (page)
@@ -929,7 +985,7 @@ void arch_teardown_dma_ops(struct device *dev)
 {
 	dev->dma_ops = NULL;
 }
-#endif
+#endif  /* CONFIG_IOMMU_DMA */
 
 static void arm_iommu_setup_dma_ops(struct device *dev, u64 dma_base, u64 size);
 
@@ -957,6 +1013,7 @@ EXPORT_SYMBOL_GPL(arch_setup_dma_ops);
 
 #ifdef CONFIG_ARM64_DMA_USE_IOMMU
 
+/* guards initialization of default_domain->iova_cookie */
 static DEFINE_MUTEX(iommu_dma_init_mutex);
 
 static int
@@ -968,6 +1025,11 @@ iommu_init_mapping(struct device *dev, struct dma_iommu_mapping *mapping)
 	int ret;
 	bool own_cookie;
 
+	/*
+	 * if own_cookie is false, then we are sharing the iova_cookie with
+	 * another driver, and should not free it on error. Cleanup will be
+	 * done when the iommu_domain is freed.
+	 */
 	own_cookie = !domain->iova_cookie;
 
 	if (own_cookie) {
@@ -1013,6 +1075,10 @@ static int arm_iommu_get_dma_cookie(struct device *dev,
 	return err;
 }
 
+/*
+ * Checks for "qcom,iommu-dma-addr-pool" property.
+ * If not present, leaves dma_addr and dma_size unmodified.
+ */
 static void arm_iommu_get_dma_window(struct device *dev, u64 *dma_addr,
 					u64 *dma_size)
 {
@@ -1028,82 +1094,8 @@ static void arm_iommu_get_dma_window(struct device *dev, u64 *dma_addr,
 		np = dev->of_node;
 
 	ranges = of_get_property(np, "qcom,iommu-dma-addr-pool", &len);
-	if (!ranges) {
-		u32 pool[2];
-		u32 vaddr, vsize;
-
-		if (of_device_is_compatible(np, "qcom,msm-fastrpc-compute-cb")) {
-			const char *label = NULL;
-
-			if (of_property_read_bool(np, "qcom,secure-context-bank")) {
-				*dma_addr = 0x60000000ULL;
-				*dma_size = 0x78000000ULL;
-				return;
-			}
-			of_property_read_string(np, "label", &label);
-			if (label && !strcmp(label, "sdsprpc-smd")) {
-				struct of_phandle_args spec;
-
-				if (!of_parse_phandle_with_args(np, "iommus",
-						"#iommu-cells", 0, &spec) &&
-				    spec.args_count >= 1) {
-					u64 cb = spec.args[0] & 0x3;
-
-					of_node_put(spec.np);
-					*dma_addr = 0x80000000ULL + (cb << 32);
-					*dma_size = 0x78000000ULL;
-					return;
-				}
-			}
-			*dma_addr = 0x80000000ULL;
-			*dma_size = 0x78000000ULL;
-			return;
-		}
-		if (!of_property_read_u32_array(np, "virtual-addr-pool", pool, 2) ||
-		    !of_property_read_u32_array(np, "qcom,iova-mapping", pool, 2)) {
-			*dma_addr = pool[0];
-			*dma_size = pool[1];
-			return;
-		}
-		if (!of_property_read_u32(np, "virtual-addr", &vaddr) &&
-		    !of_property_read_u32(np, "virtual-size", &vsize)) {
-			*dma_addr = vaddr;
-			*dma_size = vsize;
-			return;
-		}
-		if (of_device_is_compatible(np, "qcom,msm-cam-smmu-cb")) {
-			struct device_node *map_np, *io_np;
-			u32 start = 0, len_io = 0;
-
-			map_np = of_get_child_by_name(np, "iova-mem-map");
-			if (map_np) {
-				io_np = of_get_child_by_name(map_np, "iova-mem-region-io");
-				if (io_np) {
-					if (!of_property_read_u32(io_np, "iova-region-start", &start) &&
-					    !of_property_read_u32(io_np, "iova-region-len", &len_io) &&
-					    len_io) {
-						*dma_addr = start;
-						*dma_size = len_io;
-						of_node_put(io_np);
-						of_node_put(map_np);
-						return;
-					}
-					of_node_put(io_np);
-				}
-				of_node_put(map_np);
-			}
-			return;
-		}
-		if (of_device_is_compatible(np, "qcom,smmu_sde_unsec") ||
-		    of_device_is_compatible(np, "qcom,smmu_sde_sec") ||
-		    of_device_is_compatible(np, "qcom,smmu_sde_rot_unsec") ||
-		    of_device_is_compatible(np, "qcom,smmu_sde_rot_sec")) {
-			*dma_addr = 0x00020000ULL;
-			*dma_size = 0xfffe0000ULL;
-			return;
-		}
+	if (!ranges)
 		return;
-	}
 
 	len /= sizeof(u32);
 	naddr = of_n_addr_cells(np);
@@ -1139,6 +1131,7 @@ static void arm_iommu_setup_dma_ops(struct device *dev, u64 dma_base, u64 size)
 	if (!domain)
 		return;
 
+	/* Allow iommu-debug to call arch_setup_dma_ops to reconfigure itself */
 	if (domain->type != IOMMU_DOMAIN_DMA &&
 	    !of_device_is_compatible(dev->of_node, "iommu-debug-test")) {
 		dev_err(dev, "Invalid iommu domain type!\n");
@@ -1157,7 +1150,7 @@ static void arm_iommu_setup_dma_ops(struct device *dev, u64 dma_base, u64 size)
 	set_dma_ops(dev, mapping.ops);
 }
 
-#else
+#else /*!CONFIG_ARM64_DMA_USE_IOMMU */
 
 static void arm_iommu_setup_dma_ops(struct device *dev, u64 dma_base, u64 size)
 {

@@ -515,7 +515,16 @@ struct devfreq *devfreq_add_device(struct device *dev,
 	}
 	devfreq->max_freq = devfreq->scaling_max_freq = freq;
 
-	dev_set_name(&devfreq->dev, "%s", dev_name(dev));
+	{
+		const char *df_name = NULL;
+
+		if (dev->of_node &&
+		    !of_property_read_string(dev->of_node, "qcom,devfreq-name", &df_name) &&
+		    df_name[0])
+			dev_set_name(&devfreq->dev, "%s", df_name);
+		else
+			dev_set_name(&devfreq->dev, "%s", dev_name(dev));
+	}
 	err = device_register(&devfreq->dev);
 	if (err) {
 		mutex_unlock(&devfreq->lock);
@@ -1209,6 +1218,74 @@ static int __init devfreq_init(void)
 	return 0;
 }
 subsys_initcall(devfreq_init);
+
+static void devfreq_try_apply_late_governors_locked(const char *only_gov)
+{
+	struct devfreq *df;
+
+	list_for_each_entry(df, &devfreq_list, node) {
+		const char *gov_name = NULL;
+		const struct devfreq_governor *gov, *prev;
+		int ret;
+
+		if (!df->dev.parent || !df->dev.parent->of_node)
+			continue;
+		if (of_property_read_string(df->dev.parent->of_node,
+					    "qcom,late-governor", &gov_name))
+			continue;
+		if (only_gov && strcmp(gov_name, only_gov))
+			continue;
+
+		gov = find_devfreq_governor(gov_name);
+		if (IS_ERR_OR_NULL(gov) || df->governor == gov)
+			continue;
+
+		mutex_lock(&df->event_lock);
+		if (df->governor) {
+			ret = df->governor->event_handler(df, DEVFREQ_GOV_STOP, NULL);
+			if (ret) {
+				mutex_unlock(&df->event_lock);
+				continue;
+			}
+		}
+		prev = df->governor;
+		df->governor = gov;
+		strlcpy(df->governor_name, gov->name, DEVFREQ_NAME_LEN);
+		ret = gov->event_handler(df, DEVFREQ_GOV_START, NULL);
+		if (ret) {
+			df->governor = prev;
+			if (prev) {
+				strlcpy(df->governor_name, prev->name, DEVFREQ_NAME_LEN);
+				prev->event_handler(df, DEVFREQ_GOV_START, NULL);
+			}
+		}
+		mutex_unlock(&df->event_lock);
+	}
+}
+
+static void devfreq_late_gov_workfn(struct work_struct *work)
+{
+	mutex_lock(&devfreq_list_lock);
+	devfreq_try_apply_late_governors_locked(NULL);
+	mutex_unlock(&devfreq_list_lock);
+}
+static DECLARE_DELAYED_WORK(devfreq_late_gov_work, devfreq_late_gov_workfn);
+
+void devfreq_schedule_late_governors(void)
+{
+	mod_delayed_work(system_wq, &devfreq_late_gov_work, msecs_to_jiffies(200));
+}
+EXPORT_SYMBOL_GPL(devfreq_schedule_late_governors);
+
+static int __init devfreq_apply_late_governors(void)
+{
+	mutex_lock(&devfreq_list_lock);
+	devfreq_try_apply_late_governors_locked(NULL);
+	mutex_unlock(&devfreq_list_lock);
+	schedule_delayed_work(&devfreq_late_gov_work, msecs_to_jiffies(3000));
+	return 0;
+}
+late_initcall_sync(devfreq_apply_late_governors);
 
 struct dev_pm_opp *devfreq_recommended_opp(struct device *dev,
 					   unsigned long *freq,

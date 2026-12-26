@@ -189,7 +189,7 @@ static void msm_smmu_destroy(struct msm_mmu *mmu)
 	struct msm_smmu *smmu = to_msm_smmu(mmu);
 	struct platform_device *pdev = to_platform_device(smmu->client_dev);
 
-	if (smmu->client_dev && smmu->client_dev != mmu->dev)
+	if (smmu->client_dev)
 		platform_device_unregister(pdev);
 	kfree(smmu);
 }
@@ -312,10 +312,6 @@ static const struct of_device_id msm_smmu_dt_match[] = {
 };
 MODULE_DEVICE_TABLE(of, msm_smmu_dt_match);
 
-static int msm_smmu_fault_handler(struct iommu_domain *domain,
-		struct device *dev, unsigned long iova,
-		int flags, void *token);
-
 static struct device *msm_smmu_device_create(struct device *dev,
 		enum msm_mmu_domain_type domain,
 		struct msm_smmu *smmu)
@@ -340,41 +336,6 @@ static struct device *msm_smmu_device_create(struct device *dev,
 
 	child = of_find_compatible_node(dev->of_node, NULL, compat);
 	if (!child) {
-		if (domain == MSM_SMMU_DOMAIN_UNSECURE) {
-			struct msm_smmu_client *client;
-			struct iommu_domain *iommu_dom;
-
-			iommu_dom = iommu_get_domain_for_dev(dev);
-			if (!iommu_dom) {
-				DRM_ERROR("iommu get domain for dev failed\n");
-				return ERR_PTR(-EINVAL);
-			}
-
-			client = devm_kzalloc(dev, sizeof(*client), GFP_KERNEL);
-			if (!client)
-				return ERR_PTR(-ENOMEM);
-
-			client->dev = dev;
-			client->domain = iommu_dom;
-			client->secure = false;
-			client->domain_attached = true;
-
-			if (!client->dev->dma_parms)
-				client->dev->dma_parms = devm_kzalloc(client->dev,
-						sizeof(*client->dev->dma_parms), GFP_KERNEL);
-			dma_set_max_seg_size(client->dev, DMA_BIT_MASK(32));
-			dma_set_seg_boundary(client->dev, (unsigned long)DMA_BIT_MASK(64));
-
-			iommu_set_fault_handler(client->domain,
-					msm_smmu_fault_handler, (void *)client);
-
-			DRM_INFO("Created domain %s, secure=%d\n",
-					msm_smmu_domains[domain].label,
-					msm_smmu_domains[domain].secure);
-
-			smmu->client = client;
-			return dev;
-		}
 		DRM_DEBUG("unable to find compatible node for %s\n", compat);
 		return ERR_PTR(-ENODEV);
 	}

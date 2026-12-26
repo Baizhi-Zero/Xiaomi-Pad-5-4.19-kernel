@@ -3079,37 +3079,8 @@ static int arm_smmu_setup_default_domain(struct device *dev,
 		return 0;
 
 	ret = of_property_read_string(np, "qcom,iommu-dma", &str);
-	if (ret) {
-		if (of_device_is_compatible(np, "qcom,smmu-kgsl-cb") ||
-		    of_device_is_compatible(np, "qcom,smmu-gmu-user-cb") ||
-		    of_device_is_compatible(np, "qcom,smmu-gmu-kernel-cb") ||
-		    of_device_is_compatible(np, "qcom,usb-audio-qmi-dev"))
-			str = "disabled";
-		else if (of_property_read_bool(np, "qcom,iommu-s1-bypass") ||
-			 of_property_read_bool(np, "qcom,smmu-s1-bypass") ||
-			 (np->parent &&
-			  of_property_read_bool(np->parent,
-						"qcom,iommu-s1-bypass") &&
-			  (of_device_is_compatible(np,
-						   "qcom,iommu-slim-ctrl-cb") ||
-			   of_device_is_compatible(np,
-						   "qcom,qupv3-geni-se-cb"))))
-			str = "bypass";
-		else if (of_device_is_compatible(np, "qcom,dwc-usb3-msm") ||
-			 of_device_is_compatible(np, "qcom,icnss") ||
-			 of_device_is_compatible(np, "qcom,iommu-slim-ctrl-cb") ||
-			 of_device_is_compatible(np, "qcom,gpi-dma") ||
-			 of_device_is_compatible(np, "qcom,ipa-smmu-ap-cb") ||
-			 of_device_is_compatible(np, "qcom,ipa-smmu-wlan-cb") ||
-			 of_device_is_compatible(np, "qcom,ipa-smmu-uc-cb") ||
-			 of_device_is_compatible(np, "qcom,qupv3-geni-se-cb") ||
-			 of_device_is_compatible(np, "qcom,qcedev,context-bank") ||
-			 of_device_is_compatible(np, "qcom,qcedev") ||
-			 of_device_is_compatible(np, "qcom,qcrypto"))
-			str = "atomic";
-		else
-			str = "default";
-	}
+	if (ret)
+		str = "default";
 
 	if (!strcmp(str, "bypass"))
 		__arm_smmu_domain_set_attr(
@@ -3146,49 +3117,10 @@ static int arm_smmu_setup_default_domain(struct device *dev,
 		__arm_smmu_domain_set_attr(domain,
 			DOMAIN_ATTR_NON_FATAL_FAULTS, &attr);
 
-	if (!of_find_property(np, "qcom,iommu-faults", NULL)) {
-		if (of_device_is_compatible(np, "qcom,msm-fastrpc-compute-cb")) {
-			__arm_smmu_domain_set_attr(domain,
-				DOMAIN_ATTR_FAULT_MODEL_NO_STALL, &attr);
-			__arm_smmu_domain_set_attr(domain,
-				DOMAIN_ATTR_FAULT_MODEL_HUPCF, &attr);
-		} else if (of_device_is_compatible(np, "qcom,msm-vidc,context-bank") ||
-			   of_device_is_compatible(np, "qcom,smmu_sde_unsec") ||
-			   of_device_is_compatible(np, "qcom,smmu_sde_sec") ||
-			   of_device_is_compatible(np, "qcom,smmu_sde_rot_unsec") ||
-			   of_device_is_compatible(np, "qcom,smmu_sde_rot_sec")) {
-			__arm_smmu_domain_set_attr(domain,
-				DOMAIN_ATTR_NON_FATAL_FAULTS, &attr);
-		}
-	}
-
 	ret = of_property_read_u32(np, "qcom,iommu-vmid", &val);
 	if (!ret) {
 		__arm_smmu_domain_set_attr(
 			domain, DOMAIN_ATTR_SECURE_VMID, &val);
-	} else if (of_property_read_bool(np, "qcom,secure-context-bank") ||
-		   of_device_is_compatible(np, "qcom,smmu_sde_sec")) {
-		u32 sec_vmid = VMID_INVAL;
-
-		if (of_device_is_compatible(np, "qcom,msm-fastrpc-compute-cb") ||
-		    of_device_is_compatible(np, "qcom,smmu_sde_sec")) {
-			sec_vmid = VMID_CP_PIXEL;
-		} else if (of_device_is_compatible(np, "qcom,qcedev,context-bank")) {
-			sec_vmid = VMID_CP_BITSTREAM;
-		} else if (of_device_is_compatible(np, "qcom,msm-vidc,context-bank")) {
-			const char *label = NULL;
-
-			of_property_read_string(np, "label", &label);
-			if (label && !strcmp(label, "venus_sec_non_pixel"))
-				sec_vmid = VMID_CP_NON_PIXEL;
-			else if (label && !strcmp(label, "venus_sec_bitstream"))
-				sec_vmid = VMID_CP_BITSTREAM;
-			else if (label && !strcmp(label, "venus_sec_pixel"))
-				sec_vmid = VMID_CP_PIXEL;
-		}
-		if (sec_vmid != VMID_INVAL)
-			__arm_smmu_domain_set_attr(domain,
-				DOMAIN_ATTR_SECURE_VMID, &sec_vmid);
 	}
 
 	ret = of_property_read_string(np, "qcom,iommu-pagetable", &str);
@@ -3231,20 +3163,6 @@ static int arm_smmu_setup_default_domain(struct device *dev,
 			of_read_number(ranges + naddr, nsize) - 1;
 		__arm_smmu_domain_set_attr(domain, DOMAIN_ATTR_GEOMETRY,
 					   &geometry);
-	} else if (of_device_is_compatible(np, "qcom,icnss")) {
-		int idx = of_property_match_string(np, "reg-names",
-						   "smmu_iova_base");
-		struct resource res;
-
-		if (idx >= 0 && !of_address_to_resource(np, idx, &res)) {
-			struct iommu_domain_geometry geometry;
-
-			geometry.aperture_start = res.start;
-			geometry.aperture_end = res.end;
-			__arm_smmu_domain_set_attr(domain,
-						   DOMAIN_ATTR_GEOMETRY,
-						   &geometry);
-		}
 	}
 	return 0;
 }
