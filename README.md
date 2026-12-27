@@ -24,13 +24,19 @@ An Android Linux 4.19 kernel port for the **Xiaomi Pad 5 (`nabu`)**, based on Go
 
 ## Installation
 
-1. Download the latest `boot.img` from [Releases](https://github.com/Baizhi-Zero/Xiaomi-Pad-5-4.19-kernel/releases).
-2. **Back up your stock `boot.img`** before proceeding.
-3. Reboot into Fastboot mode and **always test with a temporary boot first**:
+Starting with v2.0, use both `boot.img` and `vendor_boot.img`. v2.0 uses a new 4.19 DTB, which is inside `vendor_boot.img`, and it is no longer compatible with the older 4.14 DTB.
+
+1. Download the latest `boot.img` and `vendor_boot.img` from [Releases](https://github.com/Baizhi-Zero/Xiaomi-Pad-5-4.19-kernel/releases).
+2. **Back up your stock `boot.img` and `vendor_boot.img`** before proceeding.
+3. Reboot into Fastboot mode and flash the new `vendor_boot.img` first. `fastboot boot` only loads `boot.img`, and the DTB is read from the `vendor_boot` already on the device:
+   ```bash
+   fastboot flash vendor_boot nabu-4.19-miui13-vendor_boot.img
+   ```
+4. **Test with a temporary boot** before flashing `boot.img` permanently:
    ```bash
    fastboot boot nabu-4.19-miui13-boot.img
    ```
-4. Once you confirm the device boots and runs properly, you may flash it permanently:
+5. Once you confirm the device boots and runs properly, flash `boot.img`:
    ```bash
    fastboot flash boot nabu-4.19-miui13-boot.img
    fastboot reboot
@@ -38,7 +44,7 @@ An Android Linux 4.19 kernel port for the **Xiaomi Pad 5 (`nabu`)**, based on Go
 
 ## Disclaimer
 
-Flashing a custom kernel carries inherent risks. Please back up your important data and stock `boot.img` beforehand. You are solely responsible for any damage, bootloops, or data loss on your device.
+Flashing a custom kernel carries inherent risks. Please back up your important data and stock `boot.img` and `vendor_boot.img` beforehand. You are solely responsible for any damage, bootloops, or data loss on your device.
 
 ## Support the Project
 

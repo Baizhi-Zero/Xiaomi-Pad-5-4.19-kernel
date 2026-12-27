@@ -24,13 +24,19 @@
 
 ## 刷入方法
 
-1. 前往 [Releases](https://github.com/Baizhi-Zero/Xiaomi-Pad-5-4.19-kernel/releases) 下载最新版本的 `boot.img`。
-2. 操作前请务必**备份原厂 `boot.img`**。
-3. 平板进入 Fastboot 模式，**首次使用请先通过临时引导测试是否正常**：
+从 2.0 开始，需要同时使用 `boot.img` 和 `vendor_boot.img`。2.0 使用新的 4.19 DTB，这个 DTB 在 `vendor_boot.img` 里，并且不再兼容旧的 4.14 DTB。
+
+1. 前往 [Releases](https://github.com/Baizhi-Zero/Xiaomi-Pad-5-4.19-kernel/releases) 下载最新版本的 `boot.img` 和 `vendor_boot.img`。
+2. 操作前请务必**备份原厂 `boot.img` 和 `vendor_boot.img`**。
+3. 平板进入 Fastboot 模式，先刷入新的 `vendor_boot.img`。`fastboot boot` 只会加载 `boot.img`，DTB 仍从平板里现有的 `vendor_boot` 读取：
+   ```bash
+   fastboot flash vendor_boot nabu-4.19-miui13-vendor_boot.img
+   ```
+4. **先用临时引导测试**，确认正常后再正式刷入 `boot.img`：
    ```bash
    fastboot boot nabu-4.19-miui13-boot.img
    ```
-4. 确认可正常开机且各项功能可用后，再正式刷入：
+5. 确认可正常开机且各项功能可用后，再正式刷入 `boot.img`：
    ```bash
    fastboot flash boot nabu-4.19-miui13-boot.img
    fastboot reboot
@@ -38,7 +44,7 @@
 
 ## 免责声明
 
-刷入第三方内核存在一定风险，请提前做好数据与原厂 `boot.img` 备份。因刷机导致的变砖、数据丢失或其他问题需由使用者自行承担。
+刷入第三方内核存在一定风险，请提前做好数据与原厂 `boot.img` 和 `vendor_boot.img` 备份。因刷机导致的变砖、数据丢失或其他问题需由使用者自行承担。
 
 ## 赞助支持
 
